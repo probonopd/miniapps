@@ -10,6 +10,9 @@ import argparse
 import sys
 
 
+SERVICE_UIDS = {2970}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("packages_list")
@@ -29,7 +32,9 @@ def main() -> int:
     with open(args.thirdparty, encoding="utf-8", errors="replace") as fh:
         pkgs = [l.strip() for l in fh if l.strip()]
 
-    uids = set(args.uid)
+    # Services of ours that run under their own uid and need the network: minitunnel (adb from anywhere, see
+    # minitunnel/DESIGN.md; not root, so root itself stays without network access).
+    uids = set(args.uid) | SERVICE_UIDS
     missing = []
     for p in pkgs:
         if p in uid_of:

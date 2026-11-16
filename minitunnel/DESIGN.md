@@ -1,0 +1,194 @@
+# minitunnel: design and security plan
+
+Status: agreed with the owner (2026-11-15), being built. Decisions: tunnels are logged on the device only; relay
+through the broker only when asked for (`--relay`); the passphrase on the owner key is optional.
+
+## Goal
+
+From the owner's PC, anywhere on the Internet, reach the adb of a device (Echo Show, projector, TV box) that
+stands behind somebody else's router, to get a root shell, install or update our apps and copy files:
+
+```
+minitunnel wohnzimmer shell
+minitunnel wohnzimmer install minitv.apk
+minitunnel wohnzimmer push local remote / pull remote local
+minitunnel wohnzimmer adb <any adb arguments>
+deploy.sh wohnzimmer minitv minicall      # build and install, one or more devices
+```
+
+Constraints from the owner: no server of our own; use what minicall already uses, the MQTT broker for finding
+each other and a direct, encrypted connection between the two ends; adb (not a separate SSH server) on the device
+side.
+
+## How it works, in one paragraph
+
+On the device a small service (`minitunnel serve`) keeps one outgoing TLS connection to the MQTT broker the
+device's minitv already uses, and listens there for connection requests. On the PC, `minitunnel <device> ...`
+publishes a signed request. Both ends gather their addresses with STUN (as minicall does), exchange them signed
+through the broker, punch a direct UDP path through both routers (ICE) and open an encrypted WebRTC data channel
+(DTLS, SCTP) over it. The device end connects that channel to its own adb on `127.0.0.1:5555`, nothing else; the
+PC end offers it as a local TCP port, and the ordinary `adb` client connects there. When no direct path can be
+found, the same bytes go end-to-end encrypted through the broker instead (relay mode, slower).
+
+The device never listens on the network for this, and nothing is opened on any router.
+
+## What is protected, and against whom
+
+What is at stake: a root shell on devices in other people's homes (camera, microphone, everything on them), and,
+through them, a foothold in those home networks.
+
+| Adversary | Can do today | Must not be able to do with minitunnel |
+|---|---|---|
+| Anyone on the Internet | nothing (devices are behind NAT, no open port) | anything: there is still no open port |
+| Anyone with the broker login (it is on every TV and phone, and in minitv's config files) | send minitv commands (`cmd/message`, `cmd/shell` if `shell=on`) | open a tunnel, or learn anything from the tunnel traffic; at most delay or block it (denial of service) |
+| The broker operator (EMQX / HiveMQ cloud) | read and change every MQTT message | the same as above: read nothing, change nothing undetected, only block |
+| Someone on the path (café WLAN of the PC, the relatives' network, a mobile carrier) | | read or change the traffic, or take over a session |
+| Someone who replays old requests | | open a tunnel or confuse a running one |
+| A thief of the PC's key file | | use it without the owner noticing; it must be revocable from another PC or over USB |
+| A thief of a device | the device itself (root via USB already today) | use the device's key to reach any other device |
+
+Not in scope: someone with physical access to a device (USB adb is root there by design, see the Echo's
+DOCUMENTATION.md), and a PC that is already taken over while the owner uses it.
+
+## Security design
+
+### 1. Identities and authorization: keys, not the broker login
+
+The broker login proves nothing (it is on many devices). Every decision rests on Ed25519 keys instead.
+
+- **Owner key** (one per PC): `minitunnel keygen` writes `~/.config/minitunnel/owner.key` (mode 0600, never
+  leaves the PC; a passphrase is optional and encrypts the file with scrypt and ChaCha20-Poly1305) and prints the public key. Several PCs: several owner keys.
+- **Device key**: generated on the device at the first start of the service, in its own data directory
+  (`/data/minitunnel/`, mode 0700, owner the service's own user, see 4.). Never leaves the device.
+- **On the device**, `/data/minitunnel/authorized_keys` lists the owner public keys allowed in. A request signed by
+  any other key is dropped without answer. The file can only be changed from a shell on the device (USB, LAN
+  adb, or an existing tunnel); there is no remote command to add keys.
+- **On the PC**, `~/.config/minitunnel/devices` pins each device: name, broker settings, topic, and the device's
+  public key. It is filled during provisioning (see 6.) over USB or LAN adb, never from the broker (no "trust on
+  first use" over the Internet). Answers signed by another key are dropped.
+
+### 2. Signaling through the broker: signed, fresh, bound to one session
+
+Topics below the device's minitv topic (so the broker ACL the owner already has covers them):
+`<topic>/tunnel/req` (PC to device) and `<topic>/tunnel/<session>/...` (both ways). Nothing is retained.
+
+Every signaling message is a JSON object with a detached Ed25519 signature over all of its fields:
+
+- `session`: 128 random bits, chosen by the PC;
+- `time` and `nonce`: the device accepts a request only within 60 s of its own clock and remembers nonces for that
+  window: a replayed request is dropped (devices sync time with NTP, which the Echo's firewall already allows);
+- `to`: the device's public key, so that a request for one device is useless on another;
+- the sender's DTLS certificate fingerprint and its ICE credentials and candidates.
+
+Because the DTLS fingerprints travel inside signed messages, the encrypted channel can only be completed between
+the two key holders: a broker or network attacker who swaps candidates or fingerprints breaks the signature, and
+one who forwards the packets elsewhere cannot finish the DTLS handshake. This is how WebRTC is meant to be secured
+when the signaling itself is authenticated.
+
+### 3. The connection itself
+
+- **Direct**: pion ICE with STUN (the same public STUN servers as minicall, configurable); no TURN server (none to
+  run). UDP only, to the addresses ICE found.
+- **Encryption**: DTLS 1.2 with ECDHE (pion's defaults, AES-GCM or ChaCha20), fresh keys per session, certificate
+  fingerprints pinned from the signed signaling (2.). No unencrypted mode exists; there is no switch to turn
+  encryption off.
+- **Relay fallback** (when ICE fails, for example both ends behind symmetric NAT): the stream goes through the
+  broker on `<topic>/tunnel/<session>/data`, end-to-end encrypted with the Noise protocol (`Noise_KK_25519_ChaChaPoly_BLAKE2s`:
+  both static keys are already known and pinned, so it needs no extra trust), with sequence numbers and
+  acknowledgments for reliability. The broker sees only sizes and timing. Relay mode is used only when asked for
+  (`--relay` on the PC, after a direct connection failed), never by itself: it counts against the broker's
+  traffic allowance.
+- **Only adb**: the device end connects the channel to `127.0.0.1:5555` and nothing else. It is not a general
+  proxy: no other ports, no other hosts, so a tunnel can never be used to reach the relatives' network.
+
+### 4. Least privilege on the device
+
+- The service does **not** run as root. It runs under its own Linux user (a fixed uid from the range Android leaves
+  free for vendor use, in group `inet` for network sockets), started by an init `.rc` file like echoscreen.
+  Being root gains nothing: adb on loopback already gives root to whoever is let through, and a bug in the
+  service's own code (MQTT, ICE, DTLS parsing) then cannot act as root by itself.
+- **Firewall** (Echo, amazonblock): that uid is added to the allow list for outgoing traffic (MQTT over TLS,
+  STUN and the ICE UDP path). Loopback to adb is already allowed for everyone. Nothing incoming is opened.
+- **adb on the devices**: the Echo's adbd on 5555 has no authentication of its own (an existing, documented
+  decision for the LAN). The projectors run adbd with key authentication: there the PC's adb key must also be
+  authorized on the device, a second factor on top of the tunnel. A device whose adb is not reachable on loopback
+  is not supported (no fallback to anything else).
+
+### 5. Limits, visibility, off switch
+
+- One tunnel at a time per device, closed after 15 minutes without traffic and after 4 hours in any case.
+- **The device can never stay busy**: the one tunnel holds a lease that its control loop renews every minute. A
+  tunnel whose handler stops renewing (stuck after a dropped connection, a deadlock, a bug) loses the lease after
+  three minutes; the next request closes it and takes over. A PC that dies frees the device as soon as the
+  connection is found dead (about 10 s; tested by killing the PC side with SIGKILL). A crash of the service frees it
+  too: init restarts it, and the lease lives only in memory.
+- Requests that fail the signature or time check are counted and rate limited; the service never answers them,
+  so they cost the attacker more than the device.
+- **Every tunnel is logged on the device** (logcat, tag `minitunnel`, and `/data/minitunnel/tunnel.log`): the
+  time, the owner key's fingerprint, direct or relayed, how long and how many bytes. Not on MQTT: everyone with
+  the broker login would see it.
+- **Off switch**: the file `/data/minitunnel/disabled` stops the service from answering anything (set and removed
+  only from a shell on the device). `authorized_keys` empty has the same effect.
+- **Revocation**: removing a key from `authorized_keys` takes effect for the next request; a running tunnel of that
+  key is closed within one minute (the service rereads the file).
+
+### 6. Provisioning (once per device, over USB or the home LAN)
+
+`minitunnel provision <name> <adb serial>`:
+
+1. checks that the serial is a USB or LAN adb connection (refuses a tunnel connection: keys are never set up
+   through the Internet);
+2. pushes the binary and the `.rc` file, creates the service's user directory and `authorized_keys` with the PC's
+   owner key;
+3. copies the broker settings from the device's own minitv (`/data/data/org.minitv/files/mqtt.conf`: host, port,
+   user, password, topic, cafile) into the service's directory, readable only by the service; nothing is printed;
+4. starts the service, reads the device public key back over the same adb connection and pins it on the PC.
+
+### 7. Secrets and supply chain
+
+- The broker password on the device stays in the service's own 0600 file; on the PC the devices file holds it too
+  (0600). The owner key is the only thing that opens tunnels, and it never leaves the PC.
+- Built from source here (`go build`, `CGO_ENABLED=0`, static, `-trimpath`), dependencies pinned in `go.sum`
+  (pion, golang.org/x/crypto, an MQTT client, flynn/noise), no prebuilt binaries downloaded. The binary for the
+  device is installed only by provisioning or by the owner over a tunnel.
+- Updates of minitunnel itself (`minitunnel <device> self-update`): pushed over a running tunnel with its SHA-256;
+  a separate root service started by init (it outlives the tunnel that the restart ends) checks the checksum with
+  the installed binary, keeps the old one as `minitunnel.prev`, swaps and restarts, and puts the old one back if the
+  new one is not connected and healthy within 90 s. Tested on the Echo, including a broken update.
+
+### 8. What it does not do (on purpose)
+
+- No password logins, no "accept any key the first time", no remote adding of keys.
+- No TURN or relay server of our own; the broker relay carries only end-to-end encrypted data.
+- No access to anything but the device's own adb.
+- No retained MQTT messages, no tunnel events on MQTT, no command to start or stop a tunnel from Home Assistant.
+
+## The remaining risk, said plainly
+
+- Whoever holds an owner key file (and its passphrase, if it has one) has root on every device that lists it. Keep
+  it on one or two PCs; a passphrase is recommended.
+- The Echo's adb on the LAN (5555, no authentication) is unchanged by this: anyone in the relatives' LAN already has
+  root on it today. minitunnel adds no new way in from the LAN; turning 5555 off is a separate decision, and would
+  then make minitunnel the only network way in.
+- The broker (or anyone with its login) can block tunnels. Getting a shell then needs the LAN or USB, as today.
+
+## Parts and plan
+
+| Part | What |
+|---|---|
+| `minitunnel/` | Go module: `cmd/minitunnel` (one binary: `serve`, `keygen`, `provision`, `<device> shell/install/push/pull/adb/self-update`), `internal/signal` (signed messages, replay check), `internal/link` (ICE, DTLS data channel, relay with Noise), `internal/mqtt` |
+| `minitunnel/deploy.sh` | builds our APKs (or takes release APKs) and installs them on the named devices through minitunnel |
+| `hardware/echo-show-5-gen2/` | `.rc` file, firewall allow-list entry for the service's uid, documentation |
+| projector | the same, once its adb on loopback and root for provisioning are checked |
+
+Order of work:
+
+1. Signaling with tests first: sign, verify, wrong key, replay, stale time, wrong device, tampered candidates or
+   fingerprints (each must be refused).
+2. Direct link between two processes on this PC through a local test broker (`minicall/tests/minibroker.py`),
+   then across two networks (PC on the phone's hotspot, device at home).
+3. adb through it: `adb shell`, `adb install` of minitv (50 MB) and minicall, `adb push/pull`.
+4. Relay mode with Noise, tested by blocking UDP on the PC.
+5. Limits, logging, off switch, revocation, each with a test.
+6. Provisioning and the Echo integration (uid, firewall, init), then the projector.
+7. `deploy.sh`, documentation, and a review of the whole against this document before the first commit.

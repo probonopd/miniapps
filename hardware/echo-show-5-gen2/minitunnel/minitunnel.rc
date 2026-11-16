@@ -1,0 +1,26 @@
+# minitunnel: adb from anywhere through a direct encrypted connection (see minitunnel/DESIGN.md of miniapps).
+# Not root: its own uid 2970, which has no name and no other user on this device (2950 is Qualcomm's qcom_diag
+# here), allowed out by amazonblock; group inet for network sockets. It reaches only adbd on loopback. adbd is a
+# permissive SELinux domain on this boot image (see amazonblock.rc), like echowake.
+service minitunnel /system/bin/minitunnel serve --dir /data/minitunnel
+    user 2970
+    group 2970 3003
+    disabled
+    seclabel u:r:adbd:s0
+
+# Its directory: only init can give a uid without a name (toybox chown cannot).
+on post-fs-data
+    mkdir /data/minitunnel 0700 2970 2970
+
+on property:sys.boot_completed=1
+    start minitunnel
+
+# Updates through a tunnel (minitunnel NAME self-update): root, run by init so that it outlives the tunnel it was
+# started from; swaps the binary and rolls back if the new one does not come up.
+# The name has 14 characters: Android 7's init drops services whose name is longer than 16, without a word.
+service minitunnel_upd /system/bin/sh /system/bin/minitunnel-update.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:adbd:s0
