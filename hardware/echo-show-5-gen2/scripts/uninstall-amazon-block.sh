@@ -13,7 +13,9 @@ require_root
 confirm "This removes the amazonblock files and chains from $SERIAL."
 
 remount_rw
-dsh 'rm -f /system/etc/init/amazonblock.rc /system/bin/amazonblock.sh /system/etc/amazonblock.allow /system/etc/amazonblock.uids'
+dsh 'stop ipv6watch' >/dev/null 2>&1 || true
+dsh 'rm -f /system/etc/init/amazonblock.rc /system/bin/amazonblock.sh /system/etc/amazonblock.allow /system/etc/amazonblock.uids
+     /system/etc/init/ipv6watch.rc /system/bin/ipv6watch.sh'
 remount_ro
 
 dsh 'iptables -P OUTPUT ACCEPT

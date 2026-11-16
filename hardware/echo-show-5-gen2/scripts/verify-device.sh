@@ -24,6 +24,7 @@ if [ "${N:-0}" -gt 0 ]; then
     V6=$(dsh 'ip6tables -S AMZBLOCK 2>/dev/null | grep -c "^-A AMZBLOCK"')
     [ "${V4:-0}" = "$W4" ] && ok "IPv4 allowlist rules $V4" || bad "IPv4 rules $V4 want $W4"
     [ "${V6:-0}" = "$W6" ] && ok "IPv6 allowlist rules $V6" || bad "IPv6 rules $V6 want $W6"
+    [ "$(dsh 'getprop init.svc.ipv6watch')" = running ] && ok "ipv6watch running" || bad "ipv6watch not running"
     for T in iptables ip6tables; do
         dsh "$T -S OUTPUT | sed -n 1p" | grep -q -- '-P OUTPUT DROP' \
             && ok "$T OUTPUT policy DROP" || bad "$T OUTPUT policy is not DROP"

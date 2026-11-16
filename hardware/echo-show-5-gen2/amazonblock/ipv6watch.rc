@@ -1,0 +1,10 @@
+# Renews IPv6 on wlan0 when it stops answering (see ipv6watch.sh). adbd is a permissive SELinux
+# domain on this boot image (see amazonblock.rc), like echowake and echoscreen.
+service ipv6watch /system/bin/sh /system/bin/ipv6watch.sh
+    user root
+    group root
+    disabled
+    seclabel u:r:adbd:s0
+
+on property:sys.boot_completed=1
+    start ipv6watch

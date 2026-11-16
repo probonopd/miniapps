@@ -283,6 +283,48 @@ Verified across two reboots with WLAN off:
 **Not yet verified:** real traffic. Before relying on it, capture on the
 router or AP while the device reboots with WLAN on, and test adb over WLAN.
 
+### 9.2a IPv6 that stops answering
+
+Sometimes IPv6 on wlan0 stops working while IPv4 works: wlan0 keeps global
+addresses but `ping6` to the Internet gets no answers, or (seen after a
+reboot) it has no global address at all. Every app then waits about 3 s per
+connection before it falls back to IPv4, and minitv streams run into their 7 s
+limit and show the red "no picture" screen. Cause: while `amazonblock.sh`
+reloads the firewall (at boot and whenever netd starts) the OUTPUT policy is
+closed before the chain is loaded, so duplicate address detection, router
+solicitations and MLD reports are dropped; a WLAN that connects in that moment
+is never properly registered with the router. Switching IPv6 off and on for
+wlan0 (`disable_ipv6` 1, then 0) heals it: with addresses at once, without
+an address once the router answers the new solicitation (25 s to 2 min here). A single renew in `amazonblock.sh` at boot (removed
+again) never took effect at boot: it logged nothing on either reboot, most
+likely because wlan0 was not up yet.
+
+- `ipv6watch.sh` (service `ipv6watch`, started at `sys.boot_completed=1` by
+  `ipv6watch.rc`, root, `seclabel u:r:adbd:s0`) checks every 60 s, and 20 s
+  after every reconnect (link state or IPv4 address changed). It renews IPv6
+  when IPv4 answers and either wlan0 has a global IPv6 address (or IPv6
+  default route) but neither `2001:4860:4860::8888` nor
+  `2606:4700:4700::1111` answers a `ping6`, or wlan0 has no global IPv6
+  address at all. Results are logged: `adb shell 'logcat -d -s amzblock'`.
+  A healthy network logs nothing.
+- It does not fight a network without IPv6: the no-address case gets one renew
+  per connection only. A network that is down entirely (no IPv4 answer
+  either) and an interface with IPv6 switched off are left alone. A renew that
+  does not bring answers back is retried after 60 s, then 120 s, doubling up
+  to about an hour, so a router with broken IPv6 is not reset every minute.
+- ICMP is open for root in the allowlist, so the pings pass the firewall.
+- Android keeps the IPv6 default route in the per-interface table `wlan0`;
+  `ip -6 route` without `table all` shows nothing.
+
+Verified (2026-11-15): two reboots; after the first one wlan0 had no global
+IPv6 address (`ping6`: network unreachable) until a renew. After the second,
+healthy, the watcher logged nothing. Deleting the IPv6 default route from
+table `wlan0` was healed within one check ("renewed: works again").
+Deleting the addresses and the route led to a renew, but the router answered
+only after more than 60 s (the wait is 120 s since then). Not
+reproduced: the failure after a WLAN reconnect; toggling WLAN over adb is not
+possible, as adb runs over the same WLAN.
+
 ### 9.3 Telemetry / smarthome daemons stopped
 
 Stopped at every boot (and immediately by the scripts):

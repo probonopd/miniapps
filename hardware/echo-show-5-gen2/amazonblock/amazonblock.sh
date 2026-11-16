@@ -105,19 +105,6 @@ verified() { # iptables-binary rules-function
         && "$1" -w -S OUTPUT 2>/dev/null | sed -n 2p | grep -q -- '-A OUTPUT -j AMZBLOCK$'
 }
 
-# While the policy is closed and the chain not yet loaded or hooked (at boot, and again when netd
-# starts), the kernel's IPv6 housekeeping (duplicate address detection, router solicitation, MLD
-# reports) is dropped. A WLAN that connected in such a moment keeps addresses the router never
-# learned: IPv6 to the Internet then gets no answers until the next re-registration, and every app
-# waits for its IPv6 connections to time out first. Re-registering once the rules are complete fixes it.
-renew_ipv6() {
-    f=/proc/sys/net/ipv6/conf/wlan0/disable_ipv6
-    [ -w "$f" ] && [ "$(cat "$f")" = 0 ] || return 0
-    echo 1 > "$f"
-    echo 0 > "$f"
-    alog "IPv6 on wlan0 renewed"
-}
-
 stop_services() {
     for s in $SERVICES; do
         stop "$s" 2>/dev/null
@@ -140,7 +127,6 @@ while [ "$n" -lt 5 ]; do
         [ "$1" = early ] || stop_services
         # Earlier versions stopped it; a running one is left alone.
         [ "$1" = early ] || start aal
-        [ "$1" = early ] || renew_ipv6
         exit 0
     fi
     alog "attempt $n failed: policy=$policy"
