@@ -88,6 +88,10 @@ targets API 28 so Android 11 accepts that). These steps are shared with minicall
 update only installs over a version signed with the same key, and minicall takes calls only from apps signed with
 it (`org.minicall.permission.CALL`, declared in both manifests).
 
+Every text of the app is in FreeSans Bold (GNU FreeFont, downloaded with the libraries, in the APK as
+`assets/fonts/FreeSansBold.ttf`). FreeFont is GPLv3 with the font exception: a document or app that embeds it does
+not become GPL by that.
+
 ## Voice
 
 Hold the voice button of the remote, say a channel name, release: the TV switches. Everything runs on the projector;
@@ -213,6 +217,7 @@ object with any of them: all values are checked first, and nothing changes if on
 | `speech_duck_percent` | 0 to 100 | 8 | the TV volume while speech plays, in percent of its gain |
 | `speech_cache_mb` | 10 to 200 | 200 | size limit of the speech cache |
 | `speak_channel` | on/off | off | the station name is spoken after a channel change (see "Speech") |
+| `bass`, `treble` | -5 to 5 | 0 | the sound of TV and radio (Android `Equalizer` on the player: bass on the bands up to 250 Hz, treble from 3 kHz, 2.4 dB per step); also in the radio's settings |
 | `no_picture_seconds` | 5 to 120 | 20 | the red screen when a selected channel has had no picture this long (yellow, no internet: twice that); see "No picture, no network" |
 | `message_mode` | `text` / `speech` / `both` | text | how pushed and scheduled messages are presented where they do not say (`mode`), see "Messages" |
 | `message_seconds` | 0 to 3600 | 0 | seconds the text of a message stays after it has been spoken (after it appeared, when it is not spoken), where it does not say (`show_seconds`); 0: until a key is pressed |
@@ -224,7 +229,8 @@ Inside the window `from` to `to` (it may cross midnight; the same time twice mea
 pushed message at `from` and then every `every` minutes (1 to 1440) until `to`. Keys: `id` (to tell entries apart),
 `text` (1 to 500 characters), `from`, `to` (HH:mm), `every`, `enabled` (true/false, default true), and the presentation
 keys of a message (see "Messages"): `mode`, `show_seconds`, `repeat`, `pause`, and the deprecated `speak`. At most 20
-entries. They are checked at every full minute while the TV app is in front, in the time zone of the device. Get:
+entries. They are checked at every full minute by the MQTT service, also when the TV is not running (see "Messages"),
+in the time zone of the device. Get:
 `config` (key `schedule`); set: `set/schedule` (the array) or `set/config`.
 
 ## Messages
@@ -256,6 +262,15 @@ once: the text goes, the speech stops, the TV comes back up. That key does nothi
 it is released). With `mode` speech there is nothing to see, but the key still ends it: this is how someone confirms
 having heard it.
 
+When the TV is not running (another app or the Echo Show's clock in front, after "Ausschalten" or the AUS button), a
+message does not start the TV. A message with a text comes on a black screen of its own (`MessageActivity`): the
+display wakes from sleep or the screensaver for it, and when the text goes, whatever was on the screen before comes
+back. A `speech` message is only spoken; nothing on the screen changes.
+
+The display and a message: a text on a display that minitv had darkened ("Bildschirm aus", `cmd/screen` off) lights
+it while the text is shown and darkens it again when the text goes, over the TV as on the black screen. A message
+that is only spoken leaves the display as it is.
+
 A message is never lost: when its voice part cannot be spoken (setting `speech` off, `speech=off` in `mqtt.conf`, a
 video call, a text that is not cached and cannot be fetched, the service refuses it), a `speech` message is shown on
 the screen instead and a `both` message just stays there, and an error event of type `speech` says why. A new
@@ -277,6 +292,51 @@ shows the projector's HDMI input inside the app, with the system's TV input fram
 input `HW1`; the same way as `china-android-tv-deshittify/hdmi-input`). No signal: the input service draws its blue "no signal"
 screen. There is no input chooser. The vendor's source selector and live TV (`com.softwinner.awsource`,
 `awlivetv`) are disabled, because the remote's input key would open them and leave the app.
+
+## Radio
+
+The last channel is `Radio` (address `radio:`; say "Radio"). It is added at the end of every playlist; a playlist
+can put the line `radio:` where it wants it instead, or hide it with `hidden="yes"` on its `#EXTINF` line. The
+directory is TuneIn's (OPML API, see https://tunein-api.corehacked.com; `Browse.ashx`, `Search.ashx`, `Tune.ashx`
+with `render=json`, in the language of the device); "local" means near the address the device is seen from.
+
+It is made for older people and a touch screen: one large text size (FreeSans Bold), no gestures, few things at a
+time, and big buttons only where there is somewhere to go.
+
+- Tabs at the top: a heart (the stations with a heart, where the radio opens), Lokal (the 12 local stations with the
+  most followers, from `api.tunein.com/categories/local`: the OPML list of local stations is alphabetical), Musik
+  (genres), Länder (continents, countries, regions), Mehr (TuneIn's other categories without podcasts, a search
+  with an on-screen keyboard, and the settings).
+- The heart page and Lokal show logos, twelve at a time; further down and in a search one station per row, logo and
+  name; categories are wide buttons. At the bottom: Zurück, and previous / page / next when there is more.
+- Touching a station plays it; the one playing is framed. Holding a station for 3 seconds gives it a heart or takes
+  it away (not on the heart page, so that a long touch there by mistake does nothing). The first time the radio
+  opens, the local stations get hearts, so that the heart page is never empty. There are 12 hearts, one screen of
+  the heart page: a 13th opens the heart page with "Welcher Sender soll raus?"; the station touched there gives its
+  place to the new one, Zurück keeps everything as it was.
+- Settings: volume, bass, treble (settings `bass`, `treble`), "Sender ansagen" (`speak_channel`), "Uhrzeit zeigen"
+  (`clock`).
+- Remote: the arrow keys move a white frame over everything on the screen (tabs, stations, buttons, keyboard), OK
+  presses what is framed, holding OK for 3 seconds gives or takes a heart, Back goes up a page; Channel +/- still
+  change the channel. Holding Back or Menu still opens the list of other home apps.
+- On a TV set (the TV input framework is there, as for the HDMI channel) the top right corner has a blue TV button:
+  back to the TV channel watched before the radio (else the first stream of the playlist).
+  There the pages further down (categories, stations by genre or country, search results) are one column that
+  scrolls with Up and Down instead of screens with previous / next buttons, with a scroll bar at the right; the
+  settings show all five rows at once.
+- The station chosen last plays again when the radio channel comes back. A station that does not start is tried
+  again like a TV stream, but there is never a red or yellow screen over the radio, and its errors go to MQTT only as
+  type `radio` (codes `radio-no-sound`, `radio-stream`, `radio-list`, `radio-page`, ...), never as TV errors
+  (`stream`, `no-picture`, `no-internet`). Logos are kept in the app's cache (`radio-logos`, least recently used out above 50 MB).
+
+## Power button and the display
+
+A big red button with the power symbol and "AUS" ("OFF" in other languages) is at the top right on the radio, with
+the channel list, and for 5 seconds after a touch on the TV picture. Not on a TV set (TV input framework present): a
+remote cannot press it, and its radio has the TV button in that corner instead. It ends the TV: the device's own home screen
+comes, or, where this app is the home screen, the next other launcher (as with three presses of Home); the player
+stops. Starting the TV, a channel change and choosing a station switch a display that was darkened by voice or
+`cmd/screen` on again; a stream that is tried again does not, so a dark display stays dark while it plays on.
 
 ## Hidden channels
 
@@ -341,7 +401,7 @@ Topics below `<topic>`:
 | Topic | Direction | Payload |
 |---|---|---|
 | `status` | published, retained | `{"state":"online","since":...,"previous_stop":"..."}`; or `{"state":"offline","reason":"...","time":"..."}` (the time, UTC ISO 8601, is only in the message of a clean stop; the last will of a lost connection has none: the `time` of the retained `telemetry`, published every minute, then says when the TV was last seen) |
-| `state` | published, retained | `{"channel","picture","screen","message","message_mode","stream_error","call","room","speaking","volume","uptime_s","last_key_s_ago"}`; `message` is true while the text of a message is on the screen, `message_mode` the mode of the active message while any part of it runs (else empty); `speaking` is true while a voice series plays, including its pauses; `call` is true while a video call is open, `room` its room (empty otherwise); `screen` is `ok`, `hdmi`, `no-picture-yet`, `red-no-picture` or `yellow-no-internet`; every change and every 60 s |
+| `state` | published, retained | `{"channel","picture","screen","message","message_mode","stream_error","call","room","speaking","tv","volume","uptime_s","last_key_s_ago"}`; `message` is true while the text of a message is on the screen, `message_mode` the mode of the active message while any part of it runs (else empty); `speaking` is true while a voice series plays, including its pauses; `call` is true while a video call is open, `room` its room (empty otherwise); `tv` is true while the TV is in front (false: another app or the home screen, messages then come on a black screen of their own); `screen` is `ok`, `hdmi`, `no-picture-yet`, `red-no-picture` or `yellow-no-internet`; every change and every 60 s |
 | `set/channel` | command | channel name (any case) or its number in the list (0 is HDMI) |
 | `set/volume` | command | 0 to 100 (system music volume) |
 | `cmd/play` | command | any address (`https://...m3u8`, ...); plays until the next channel change; `url=off` disables |
@@ -353,7 +413,7 @@ Topics below `<topic>`:
 | `cmd/message` | command | a text, or `{"text":"...","mode":"both","show_seconds":30,"repeat":2,"pause":5}` (keys `text`, `mode`, `show_seconds`, `repeat`, `pause`, deprecated `speak`; see "Messages"; a payload that does not start with `{` or is no valid JSON is a plain text with the settings). On screen the picture is dimmed and the text centered, as large as fits (160 sp for a few words down to 24 sp for a long text, never breaking a word). Any key on the remote ends it (that key does nothing else); the next message replaces it; an empty text ends it |
 | `playlist` | published, retained | the playlist file as text (M3U), after every connect and change |
 | `channels` | published, retained | the visible channels: `[{"number","name","url","zapp_id"}]`; the number is what `set/channel` takes |
-| `set/playlist` | command | a whole new M3U text: every address line must be an address (`scheme://...`, or `hdmi:`), it needs at least one channel and at most 1 MB; the old file is kept as `playlist.m3u.bak`, the new one is loaded at once; the answer is on `result`; needs `url` on (it adds addresses) |
+| `set/playlist` | command | a whole new M3U text: every address line must be an address (`scheme://...`, `hdmi:` or `radio:`), it needs at least one channel and at most 1 MB; the old file is kept as `playlist.m3u.bak`, the new one is loaded at once; the answer is on `result`; needs `url` on (it adds addresses) |
 | `cmd/reload-playlist` | command | anything |
 | `cmd/shell` | command | a shell command (`shell=on` needed); the answer is on `result` |
 | `telemetry` | published, retained | `{"time","boot","uptime_s","online_since","channel","url","watching_since","watching_s","last_key","previous_shutdown":{"time","approximate","reason"},"last_error","last_stream_error","speech_cache":{"files","bytes"}}`; times are ISO 8601 in UTC; on every change and every minute, so the boot, shutdown and online timestamps stay on the broker while the TV is off. `previous_shutdown.time` is exact after a clean stop and the last heartbeat (up to a minute early, `approximate: true`) after a power loss or crash; `last_stream_error` is the newest `stream` error (every failed attempt, with `"attempt"`), kept apart from `last_error`, which the red screen's own event replaces |

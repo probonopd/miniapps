@@ -9,7 +9,9 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import com.hivemq.client.mqtt.MqttClient;
@@ -179,6 +181,12 @@ public class MqttService extends Service {
 		if (s != null) s.scheduleState();
 	}
 
+	/** Called when the TV comes to the front or leaves it (state "tv"). */
+	static void tvChanged() {
+		MqttService s = instance;
+		if (s != null) s.scheduleState();
+	}
+
 	/** Called when a video call opens (with its room) or ends (null). */
 	static void callChanged(String room) {
 		callRoom = room == null ? "" : room;
@@ -260,6 +268,7 @@ public class MqttService extends Service {
 			return;
 		}
 		instance = this;
+		checkSchedule();
 		registerReceiver(shutdown, new IntentFilter(Intent.ACTION_SHUTDOWN));
 		// The last will: the broker publishes this when the connection breaks without a goodbye.
 		Mqtt3ConnectBuilder.Send<CompletableFuture<Mqtt3ConnAck>> connect = client.connectWith();
@@ -523,7 +532,7 @@ public class MqttService extends Service {
 			int max = Math.max(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 1);
 			long now = SystemClock.elapsedRealtime();
 			JSONObject o = new JSONObject().put("channel", channelName).put("picture", picture).put("screen", screen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
-					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking())
+					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("tv", MainActivity.running)
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
 					.put("uptime_s", now / 1000)
 					.put("last_key_s_ago", lastKey == 0 ? JSONObject.NULL : (Object) ((now - lastKey) / 1000));
@@ -764,10 +773,12 @@ public class MqttService extends Service {
 				result("set/playlist", false, "too large");
 				return;
 			}
-			// Every address line must be an address ("hdmi:" for the HDMI input): nothing else is written to the file.
+			// Every address line must be an address ("hdmi:" for the HDMI input, "radio:" for the radio): nothing else is
+			// written to the file.
 			for (String line : text.split("\\r?\\n")) {
 				line = line.replace("\uFEFF", "").trim();
 				if (!line.isEmpty() && line.charAt(0) != '#' && !line.equals(Playlist.HDMI)
+						&& !line.equals(Playlist.RADIO)
 						&& !line.matches("[A-Za-z][A-Za-z0-9+.-]*://\\S+")) {
 					result("set/playlist", false, "not an address: " + line);
 					return;
@@ -896,8 +907,42 @@ public class MqttService extends Service {
 				// Not JSON after all: a text that starts with a brace.
 			}
 		}
-		send(extras);
+		MessageActivity.deliver(this, extras);
 	}
+
+	private final Handler clock = new Handler(Looper.getMainLooper());
+	// Which scheduled message was shown in which minute (UTC minutes since 1970), so that a minute fires it once.
+	private final java.util.Map<String, Long> scheduleFired = new java.util.HashMap<>();
+
+	/**
+	 * Scheduled messages (Settings.schedule): inside the window from..to (it may cross midnight; from = to is the whole
+	 * day) the message comes up at the start and then every "every" minutes, like any pushed message. Checked every full
+	 * minute here and not in the TV, so that a reminder comes also when the TV is not running (MessageActivity).
+	 */
+	private void checkSchedule() {
+		clock.removeCallbacks(scheduleTick);
+		JSONArray entries = Settings.schedule();
+		java.util.Calendar now = java.util.Calendar.getInstance();
+		int minute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
+		long total = System.currentTimeMillis() / 60000;
+		for (int i = 0; i < entries.length(); i++) {
+			JSONObject o = entries.optJSONObject(i);
+			if (o == null || !o.optBoolean("enabled", true)) continue;
+			int from = Settings.minutes(o.optString("from", "")), to = Settings.minutes(o.optString("to", ""));
+			if (from < 0 || to < 0) continue;
+			boolean inside = from == to || (from < to ? minute >= from && minute < to : minute >= from || minute < to);
+			int since = (minute - from + 1440) % 1440;
+			String id = o.optString("id", "#" + i);
+			if (inside && since % Math.max(o.optInt("every", 1), 1) == 0 && !Long.valueOf(total).equals(scheduleFired.get(id))) {
+				scheduleFired.put(id, total);
+				MessageActivity.deliver(this, new Intent().putExtra("message_json", o.toString()));
+			}
+		}
+		// Again at the next full minute.
+		clock.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000 + 200);
+	}
+
+	private final Runnable scheduleTick = this::checkSchedule;
 
 	/** cmd/say-prefetch: a JSON array of texts that are rendered and cached, not played. */
 	private void sayPrefetch(String payload) {
@@ -1023,6 +1068,7 @@ public class MqttService extends Service {
 
 	@Override
 	public void onDestroy() {
+		clock.removeCallbacks(scheduleTick);
 		stopCleanly("app stopped");
 		instance = null;
 		try {

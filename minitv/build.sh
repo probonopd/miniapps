@@ -34,6 +34,8 @@ done
 unzip -q "$lib"/vosk-model-small-de-*.zip -d "$b/model"
 mkdir "$b/model/assets"
 mv "$b"/model/vosk-model-small-de-* "$b/model/assets/model"
+mkdir "$b/model/assets/fonts"
+unzip -j -q "$lib"/freefont-ttf-*.zip "*/FreeSansBold.ttf" -d "$b/model/assets/fonts"
 
 # Java -> classes -> dex, then manifest and resources, dex, native libraries and the speech model into the APK
 apk_compile "$b" "$stubs" 21 "${cp_all%:}" "$(ls "$b"/jars/*.jar | tr '\n' ' ')" "$here"/java/org/minitv/*.java

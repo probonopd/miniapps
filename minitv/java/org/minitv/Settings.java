@@ -29,6 +29,7 @@ import org.json.JSONObject;
  * speak_channel: the station name is spoken after a channel change (off by default).
  * message_mode: how pushed and scheduled messages are presented where they do not say (text, speech or both);
  * message_seconds: how long their screen part stays where they do not say (0: until a key is pressed).
+ * bass, treble: the sound, -5 to 5 steps (0: as broadcast); also in the radio's settings.
  */
 final class Settings {
 	static final int SECONDS_MIN = 1, SECONDS_MAX = 60;
@@ -47,7 +48,9 @@ final class Settings {
 			{ "speech_repeat", 1, 10, 1, "times" },
 			{ "speech_pause", 0, 60, 5, "seconds" },
 			{ "speech_duck_percent", 0, 100, 8, "percent" },
-			{ "speech_cache_mb", 10, SPEECH_CACHE_MB_MAX, SPEECH_CACHE_MB_MAX, "MB" } };
+			{ "speech_cache_mb", 10, SPEECH_CACHE_MB_MAX, SPEECH_CACHE_MB_MAX, "MB" },
+			{ "bass", -5, 5, 0, "steps" },
+			{ "treble", -5, 5, 0, "steps" } };
 	private static SharedPreferences prefs;
 	// Called (on any thread) after a setting changed, so that the screen can follow.
 	static volatile Runnable onChange;
@@ -160,6 +163,11 @@ final class Settings {
 		return prefs.getInt(key, (Integer) numberSpec(key)[3]);
 	}
 
+	/** A number setting by its name (bass, treble, ...). */
+	static int numberValue(String key) {
+		return number(key);
+	}
+
 	static int numberMin(String key) {
 		return (Integer) numberSpec(key)[1];
 	}
@@ -263,7 +271,7 @@ final class Settings {
 				.put("speech_volume", speechVolume()).put("speech_boost_db", speechBoostDb())
 				.put("speech_duck_percent", speechDuckPercent()).put("speech_cache_mb", speechCacheMb())
 				.put("speech_repeat", speechRepeat()).put("speech_pause", speechPause())
-				.put("no_picture_seconds", noPictureSeconds()).put("speak_channel", speakChannel()).put("message_mode", messageMode()).put("message_seconds", messageSeconds());
+				.put("no_picture_seconds", noPictureSeconds()).put("speak_channel", speakChannel()).put("bass", number("bass")).put("treble", number("treble")).put("message_mode", messageMode()).put("message_seconds", messageSeconds());
 	}
 
 	/** Sets one setting from text ("on"/"off", a number); null if done, else what was wrong. */

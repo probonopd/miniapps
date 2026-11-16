@@ -10,6 +10,8 @@
     <!-- Only to delete /sdcard/mqtt.conf after its credentials have been moved into the private storage. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- A message wakes a display that shows the screensaver (the Echo Show's clock) or has gone to sleep. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- cmd/call: minicall takes calls only from apps signed with its key; declared here too, so that either app
          can be installed first. -->
     <permission android:name="org.minicall.permission.CALL" android:protectionLevel="signature" />
@@ -45,6 +47,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- A message while the TV is not running: in a task of its own, so that what was on the screen before
+             comes back when it ends, not a TV in the background. -->
+        <activity
+            android:name=".MessageActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <service
             android:name=".MqttService"
             android:exported="false" />

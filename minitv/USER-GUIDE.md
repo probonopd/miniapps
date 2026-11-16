@@ -67,6 +67,20 @@ then press Home on the remote. Some streams only work in their home country.
 On a USB speaker or headset the TV applies the volume itself, because this firmware does not. All other keys do nothing. The last channel is remembered. A channel that fails or ends is tried again every
 3 seconds. After a channel change the screen is black until the picture arrives.
 
+### Radio
+
+The last channel is the radio. Touch a station logo to listen; touch another one to change. At the top: the heart
+(your stations), Lokal, Musik, Länder and Mehr (more categories, Suche to search by name, Einstellungen for volume,
+bass and treble). Hold a station for 3 seconds to give it a heart, and again to take it away; this does not work on
+the heart page itself. There is room for 12 hearts: when all are given, the radio asks which station should make room. "Zurück" at the bottom goes back; the arrows show the next or previous stations.
+
+The red button "AUS" at the top right ends the TV and the radio. On the TV picture it shows for a few seconds after
+you touch the screen. On a projector or TV box there is no "AUS" button; there the radio has a blue "TV" button in
+that place, which goes back to television.
+
+With the remote on the radio: the arrow keys move the white frame, OK chooses, holding OK for 3 seconds gives or takes
+a heart, Back goes back; Channel + and - change the channel.
+
 ## 4. Voice: say the channel
 
 Press and hold the voice button on the remote, say the channel, let go. About 3 seconds later the TV switches.

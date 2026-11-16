@@ -39,6 +39,7 @@ final class ChannelList extends ListView {
 		@Override
 		public View getView(int position, View convert, ViewGroup parent) {
 			TextView row = convert instanceof TextView ? (TextView) convert : new TextView(getContext());
+			row.setTypeface(Font.bold(getContext()));
 			boolean selected = position == cursor;
 			row.setTextColor(Color.WHITE);
 			row.setTextSize(selected ? 26 : 24);

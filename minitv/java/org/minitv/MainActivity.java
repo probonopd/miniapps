@@ -14,6 +14,7 @@ import android.content.pm.ResolveInfo;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
@@ -28,20 +29,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.text.Layout;
-import android.text.StaticLayout;
-import android.text.TextPaint;
-import android.util.DisplayMetrics;
 import android.animation.ValueAnimator;
 import android.util.Log;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.animation.AccelerateInterpolator;
-import android.view.animation.DecelerateInterpolator;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -104,17 +99,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private TextView channelLabel;
 	// The screen part of a message (pushed or scheduled): the picture dimmed, the text centered.
 	private TextView message;
+	private Announcer announcer;
+	// Whether the TV is in front: messages come here then, else on a screen of their own (MessageActivity).
+	static volatile boolean running;
 	// The key that ended the message: its repeats and its release do nothing either.
 	private int swallowedKey = KeyEvent.KEYCODE_UNKNOWN;
-	// The active message: its spec, a token that every delayed action of it checks (a newer message or an ending
-	// raises it, so nothing of an old message fires later), and the generation of its voice series (0: none).
-	private MessageSpec active;
-	private int messageGeneration, messageSpeech;
-	// Whether the screen part is shown: the state, not the view, which is still visible while it fades out.
-	private boolean screenShown;
-	// Raised by every fade, so that the end of an old fade out never hides a text that came back meanwhile.
-	private int screenFade;
-	private static final int MESSAGE_FADE_IN_MS = 300, MESSAGE_FADE_OUT_MS = 400;
 	private boolean holdFired;
 	// An address played on request over MQTT, instead of the channel of the playlist; null otherwise.
 	private String transientUrl;
@@ -122,6 +111,17 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private VideoCall call;
 	// The HDMI input is shown by the system's TV input framework in a TvView, inside this app.
 	private TvView tvView;
+	// The radio channel: TuneIn's stations to touch. A newer tune raises radioRequest, so that the answer of an
+	// older request (a station list, a stream address) is dropped.
+	private RadioView radio;
+	private int radioRequest;
+	// Ends the TV with one touch: always on the radio and with the channel list, for a few seconds after a touch on
+	// the picture (it would cover the picture otherwise). Not on a TV set: see showPower.
+	private PowerButton power;
+	private static final int POWER_MS = 5000;
+	private static final int HOLD_TOUCH_MS = 3000;
+	// Set when a touch held for HOLD_TOUCH_MS did its thing (a heart): its release does nothing more.
+	private boolean touchHeld;
 	// A plain screen, no text, when there is no picture: red if the channel does not come up (10 s after switching),
 	// yellow if there is no internet (20 s); nothing before that.
 	private View notice;
@@ -153,6 +153,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private int attempts;
 	private String streamError = "";
 	private LoudnessEnhancer boost;
+	// Bass and treble (settings bass, treble) on the player's sound.
+	private Equalizer equalizer;
 	private int homePresses;
 	private long lastHomePress;
 
@@ -192,12 +194,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		MqttService.installCrashHandler(this);
 		Settings.init(this);
 		Playlist.init(this);
+		Radio.init(getCacheDir());
 		Settings.onChange = () -> runOnUiThread(this::applySettings);
 		Speech.init(this);
-		Speech.onChange = () -> {
-			followSpeech();
-			reportMessage();
-		};
+		Speech.listeners.add(speechChanged);
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		audio = (AudioManager) getSystemService(AUDIO_SERVICE);
 		prefs = getPreferences(MODE_PRIVATE);
@@ -211,6 +211,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 		root.addView(shutter, new FrameLayout.LayoutParams(-1, -1));
 		guide = new TextView(this);
+		guide.setTypeface(Font.bold(this));
 		guide.setTextColor(0xFFFFFFFF);
 		guide.setTextSize(28);
 		guide.setShadowLayer(6, 0, 0, 0xFF000000);
@@ -231,10 +232,24 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			}
 		});
 		root.addView(tvView, 1, new FrameLayout.LayoutParams(-1, -1));
+		radio = new RadioView(this, new Favorites(this), new RadioView.Listener() {
+			@Override
+			public void onStation(Radio.Item station) {
+				chooseStation(station);
+			}
+
+			@Override
+			public void onTv() {
+				backToTv();
+			}
+		});
+		radio.showTvButton(Playlist.tvDevice());
+		root.addView(radio, new FrameLayout.LayoutParams(-1, -1));
 		notice = new View(this);
 		notice.setVisibility(View.GONE);
 		root.addView(notice, new FrameLayout.LayoutParams(-1, -1));
 		channelLabel = new TextView(this);
+		channelLabel.setTypeface(Font.bold(this));
 		channelLabel.setTextColor(0xFFFFFFFF);
 		channelLabel.setTextSize(44);
 		channelLabel.setShadowLayer(8, 0, 0, 0xFF000000);
@@ -243,6 +258,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		channelLabel.setBackgroundColor(BAR_COLOR);
 		root.addView(channelLabel, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 		timeLabel = new TextView(this);
+		timeLabel.setTypeface(Font.bold(this));
 		timeLabel.setTextColor(0xFFFFFFFF);
 		timeLabel.setTextSize(32);
 		timeLabel.setShadowLayer(8, 0, 0, 0xFF000000);
@@ -250,6 +266,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		timeLabel.setVisibility(View.GONE);
 		root.addView(timeLabel, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
 		clock = new TextView(this);
+		clock.setTypeface(Font.bold(this));
 		clock.setTextColor(0xFFFFFFFF);
 		clock.setTextSize(28);
 		clock.setShadowLayer(6, 0, 0, 0xFF000000);
@@ -259,14 +276,23 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		list = new ChannelList(this);
 		root.addView(list, new FrameLayout.LayoutParams(getResources().getDisplayMetrics().widthPixels * 2 / 5, -1,
 				Gravity.START));
-		message = new TextView(this);
+		message = Announcer.createView(this);
 		message.setBackgroundColor(0xB3000000);
-		message.setTextColor(0xFFFFFFFF);
-		message.setTextSize(48);
-		message.setGravity(Gravity.CENTER);
-		message.setPadding(160, 80, 160, 80);
-		message.setVisibility(View.GONE);
 		root.addView(message, new FrameLayout.LayoutParams(-1, -1));
+		announcer = new Announcer(message, new Announcer.Host() {
+			@Override
+			public void shown() {
+				closeList();
+			}
+
+			@Override
+			public void gone() {
+			}
+		});
+		int screenHeight = getResources().getDisplayMetrics().heightPixels;
+		power = new PowerButton(this);
+		root.addView(power, new FrameLayout.LayoutParams(PowerButton.width(screenHeight), PowerButton.height(screenHeight),
+				Gravity.TOP | Gravity.END));
 		call = new VideoCall(this, root, this);
 		root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fit());
 		setContentView(root);
@@ -276,6 +302,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	@Override
 	protected void onStart() {
 		super.onStart();
+		running = true;
+		MqttService.tvChanged();
 		if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
 			start();
 		} else {
@@ -300,6 +328,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		channel = playlist.names.indexOf(prefs.getString("name", null));
 		// Never start on the HDMI input by default.
 		if (channel < 0) channel = Playlist.HDMI.equals(playlist.urls.get(0)) && playlist.urls.size() > 1 ? 1 : 0;
+		lightScreen();
 		createPlayer();
 		watchVolume();
 		((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
@@ -307,7 +336,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		networkWatched = true;
 		tune();
 		scheduleNotice();
-		checkSchedule();
 		prefetchSpeech();
 		// Starts the optional MQTT remote control; the service ends itself when there is no /sdcard/mqtt.conf.
 		startService(new Intent(this, MqttService.class));
@@ -341,7 +369,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	@Override
 	protected void onStop() {
-		timeLabel.removeCallbacks(scheduleTick);
+		running = false;
+		MqttService.tvChanged();
+		// The TV goes away with a text on it: the text with it, and a display lit for it dark again.
+		announcer.leave();
 		handler.removeCallbacksAndMessages(null);
 		holds.removeCallbacksAndMessages(null);
 		if (volumeWatched) {
@@ -375,7 +406,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 		if (intent.hasExtra("message_json")) {
 			try {
-				present(MessageSpec.of(new org.json.JSONObject(intent.getStringExtra("message_json"))));
+				announcer.present(MessageSpec.of(new org.json.JSONObject(intent.getStringExtra("message_json"))));
 			} catch (org.json.JSONException e) {
 				// MqttService only sends what it parsed and checked.
 				Log.w("minitv", "message: " + e);
@@ -383,7 +414,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			return;
 		}
 		if (intent.hasExtra("message")) {
-			present(MessageSpec.of(intent.getStringExtra("message")));
+			announcer.present(MessageSpec.of(intent.getStringExtra("message")));
 			return;
 		}
 		if (intent.hasExtra("channel_name")) {
@@ -404,7 +435,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			return;
 		}
 		if (!intent.hasCategory(Intent.CATEGORY_HOME)) return;
-		endMessage();
+		announcer.end();
 		long now = SystemClock.uptimeMillis();
 		homePresses = now - lastHomePress < HOME_WINDOW_MS ? homePresses + 1 : 1;
 		lastHomePress = now;
@@ -439,24 +470,73 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			touchX = e.getX();
 			touchY = e.getY();
 			// A click or tap ends a message (its screen and its voice) just as a key does, and does nothing else.
-			touchEndedMessage = screenShown || Speech.busy();
+			touchEndedMessage = announcer.busy();
 			if (touchEndedMessage) {
 				Log.i("minitv", "message: ended by touch");
-				endMessage();
+				announcer.end();
 			}
+			touchHeld = false;
+			if (radioOn() && !touchEndedMessage) root.postDelayed(holdTouch, HOLD_TOUCH_MS);
+			return true;
+		case MotionEvent.ACTION_MOVE:
+			if (Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48) root.removeCallbacks(holdTouch);
 			return true;
 		case MotionEvent.ACTION_UP:
+			root.removeCallbacks(holdTouch);
 			if (touchEndedMessage) {
 				touchEndedMessage = false;
 				return true;
 			}
-			if (Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48) return true;
+			if (touchHeld || Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48) return true;
 			MqttService.keyPressed();
+			if (power.getVisibility() == View.VISIBLE && e.getX() >= power.getLeft() && e.getY() < power.getBottom()) {
+				powerOff();
+				return true;
+			}
 			if (list.isOpen()) return true;
+			if (radioOn() && radio.tap(e.getX(), e.getY())) return true;
 			zap(e.getX() < root.getWidth() / 2f ? -1 : 1);
+			// After the zap, whose tune hides it.
+			if (!radioOn()) showPower(POWER_MS);
 			return true;
 		default:
 			return true;
+		}
+	}
+
+	private final Runnable holdTouch = () -> touchHeld = radioOn() && radio.hold(touchX, touchY);
+	private final Runnable holdOk = () -> {
+		holdFired = true;
+		radio.holdOkKey();
+	};
+
+	/** The power button for this long (0: as long as the radio or the channel list is there). */
+	private void showPower(int ms) {
+		// A TV set is run with a remote, which cannot press it; its radio has the TV button there instead.
+		if (Playlist.tvDevice()) return;
+		power.removeCallbacks(hidePower);
+		power.setVisibility(View.VISIBLE);
+		if (ms > 0) power.postDelayed(hidePower, ms);
+	}
+
+	private final Runnable hidePower = () -> {
+		if (!radioOn() && !list.isOpen()) power.setVisibility(View.GONE);
+	};
+
+	/**
+	 * The power button: the TV ends and the device's own home screen comes (where this app is the home screen, the
+	 * next other one, as with three presses of Home). Leaving stops the player (onStop).
+	 */
+	private void powerOff() {
+		Log.i("minitv", "power button");
+		closeList();
+		ResolveInfo home = getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN)
+				.addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+		if (home != null && getPackageName().equals(home.activityInfo.packageName)) {
+			otherLauncher();
+		} else {
+			startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+					.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
 		}
 	}
 
@@ -473,11 +553,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			if (e.getAction() == KeyEvent.ACTION_UP) swallowedKey = KeyEvent.KEYCODE_UNKNOWN;
 			return true;
 		}
-		if (screenShown || Speech.busy()) {
+		if (announcer.busy()) {
 			if (e.getAction() == KeyEvent.ACTION_DOWN) {
 				swallowedKey = e.getKeyCode();
 				Log.i("minitv", "message: ended by key " + KeyEvent.keyCodeToString(e.getKeyCode()));
-				endMessage();
+				announcer.end();
 			}
 			return true;
 		}
@@ -507,30 +587,45 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				holds.removeCallbacksAndMessages(null);
 				if (!holdFired) {
 					if (ok) {
-						if (!guideOn() && launchers == null) break;
 						if (list.isOpen()) chooseListed();
+						else if (radioOn() && radio.loaded()) radio.okKey();
+						else if (!guideOn() && launchers == null) break;
 						else openList();
 					} else if (e.getKeyCode() == KeyEvent.KEYCODE_BACK && list.isOpen()) {
 						closeList();
+					} else if (e.getKeyCode() == KeyEvent.KEYCODE_BACK && radioOn()) {
+						radio.back();
 					}
 				}
 			} else if (e.getRepeatCount() == 0) {
 				holdFired = false;
 				holds.removeCallbacksAndMessages(null);
-				holds.postDelayed(this::chooseHome, HOLD_MS);
+				// On the radio holding OK is the heart, as holding a logo on a touch screen; Back and Menu still lead out.
+				if (ok && radioOn() && radio.loaded() && !list.isOpen()) holds.postDelayed(holdOk, HOLD_TOUCH_MS);
+				else holds.postDelayed(this::chooseHome, HOLD_MS);
+			}
+			break;
+		// On the radio the arrow keys move the frame over its buttons and stations; the channel keys still zap.
+		case KeyEvent.KEYCODE_DPAD_UP:
+		case KeyEvent.KEYCODE_DPAD_DOWN:
+			if (radioOn() && radio.loaded() && !list.isOpen()) {
+				if (down) radio.arrow(0, e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+			} else {
+				channelKey(e, e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP);
 			}
 			break;
 		case KeyEvent.KEYCODE_CHANNEL_UP:
-		case KeyEvent.KEYCODE_DPAD_UP:
 		case KeyEvent.KEYCODE_PAGE_UP:
-			if (down && list.isOpen()) moveList(-1);
-			else if (down && e.getRepeatCount() == 0) zap(1);
+			channelKey(e, true);
 			break;
 		case KeyEvent.KEYCODE_CHANNEL_DOWN:
-		case KeyEvent.KEYCODE_DPAD_DOWN:
 		case KeyEvent.KEYCODE_PAGE_DOWN:
-			if (down && list.isOpen()) moveList(1);
-			else if (down && e.getRepeatCount() == 0) zap(-1);
+			channelKey(e, false);
+			break;
+		case KeyEvent.KEYCODE_DPAD_LEFT:
+		case KeyEvent.KEYCODE_DPAD_RIGHT:
+			if (!radioOn() || !radio.loaded() || list.isOpen()) volumeKey(e);
+			else if (down) radio.arrow(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1, 0);
 			break;
 		// The family's room (setting jitsi_room), to call back with one key; nothing when it is not set.
 		case KeyEvent.KEYCODE_PROG_GREEN:
@@ -541,6 +636,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			break;
 		}
 		return true;
+	}
+
+	/** A channel key (and Up and Down outside the radio): through the open list, else to the next channel. */
+	private void channelKey(KeyEvent e, boolean up) {
+		if (e.getAction() != KeyEvent.ACTION_DOWN) return;
+		if (list.isOpen()) moveList(up ? -1 : 1);
+		else if (e.getRepeatCount() == 0) zap(up ? 1 : -1);
 	}
 
 	private void volumeKey(KeyEvent e) {
@@ -578,10 +680,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 		closeList();
 		hideChannelLabelNow();
-		boolean unspoken = active != null && !active.screen() && Speech.busy(messageSpeech);
+		boolean unspoken = announcer.unspoken();
 		if (!call.start(url, Settings.deviceName(), root.indexOfChild(message), Settings.jitsiMaxMinutes())) return;
 		// The call stops the speech: a message that was to be heard only is shown, so that it is not lost.
-		if (unspoken) showScreen(active);
+		if (unspoken) announcer.showActive();
 		handler.removeCallbacksAndMessages(null);
 		notices.removeCallbacksAndMessages(null);
 		notice.setVisibility(View.GONE);
@@ -609,12 +711,41 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			// No effect engine: play without the lift rather than lose the picture.
 			boost = null;
 		}
+		try {
+			equalizer = new Equalizer(0, session);
+			applyEqualizer();
+		} catch (RuntimeException e) {
+			// No equalizer: the sound as broadcast rather than no sound.
+			MqttService.error("sound", "no equalizer for bass and treble: " + e, "no-equalizer");
+			equalizer = null;
+		}
+	}
+
+	// The most a step of 5 lifts or lowers, in millibels: more distorts on small speakers.
+	private static final int TONE_MAX_MB = 1200;
+
+	/** Bass on the bands up to 250 Hz, treble on those from 3 kHz; the middle stays. */
+	private void applyEqualizer() {
+		if (equalizer == null) return;
+		short[] range = equalizer.getBandLevelRange();
+		int bass = Settings.numberValue("bass"), treble = Settings.numberValue("treble");
+		for (short band = 0; band < equalizer.getNumberOfBands(); band++) {
+			int hz = equalizer.getCenterFreq(band) / 1000;
+			int steps = hz <= 250 ? bass : hz >= 3000 ? treble : 0;
+			int level = Math.max(range[0], Math.min(range[1], steps * TONE_MAX_MB / 5));
+			equalizer.setBandLevel(band, (short) level);
+		}
+		equalizer.setEnabled(bass != 0 || treble != 0);
 	}
 
 	private void releaseBoost() {
 		if (boost != null) {
 			boost.release();
 			boost = null;
+		}
+		if (equalizer != null) {
+			equalizer.release();
+			equalizer = null;
 		}
 	}
 
@@ -648,6 +779,17 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private ValueAnimator duckFade;
 
 	private boolean ducking;
+
+	private final Runnable speechChanged = () -> {
+		followSpeech();
+		announcer.report();
+	};
+
+	@Override
+	protected void onDestroy() {
+		Speech.listeners.remove(speechChanged);
+		super.onDestroy();
+	}
 
 	private void followSpeech() {
 		boolean on = Speech.ducked();
@@ -707,6 +849,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	/** Short press of OK: all channels, to move through with up and down; OK tunes the selected one. */
 	private void openList() {
 		list.open(playlist.names, channel);
+		showPower(0);
 		showClock(false);
 		list.removeCallbacks(closeList);
 		list.postDelayed(closeList, LIST_MS);
@@ -733,6 +876,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		list.close();
 		launchers = null;
 		clock.setVisibility(View.GONE);
+		hidePower.run();
 	}
 
 	private void chooseListed() {
@@ -833,7 +977,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	/** Follows the settings that change the screen at once: the permanent time. */
 	private void applySettings() {
-		checkSchedule();
+		applyEqualizer();
 		if (!Settings.speech()) Speech.stop();
 		Speech.trim();
 		prefetchSpeech();
@@ -846,39 +990,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 	}
 
-	// Which scheduled message was shown in which minute (UTC minutes since 1970), so that a minute fires it once.
-	private final java.util.Map<String, Long> scheduleFired = new java.util.HashMap<>();
-
-	/**
-	 * Scheduled messages (Settings.schedule): inside the window from..to (it may cross midnight; from = to is the whole
-	 * day) the message comes up at the start and then every "every" minutes, like any pushed message. Checked every full
-	 * minute while the TV is in front.
-	 */
-	private void checkSchedule() {
-		timeLabel.removeCallbacks(scheduleTick);
-		org.json.JSONArray entries = Settings.schedule();
-		java.util.Calendar now = java.util.Calendar.getInstance();
-		int minute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
-		long total = System.currentTimeMillis() / 60000;
-		for (int i = 0; i < entries.length(); i++) {
-			org.json.JSONObject o = entries.optJSONObject(i);
-			if (o == null || !o.optBoolean("enabled", true)) continue;
-			int from = Settings.minutes(o.optString("from", "")), to = Settings.minutes(o.optString("to", ""));
-			if (from < 0 || to < 0) continue;
-			boolean inside = from == to || (from < to ? minute >= from && minute < to : minute >= from || minute < to);
-			int since = (minute - from + 1440) % 1440;
-			String id = o.optString("id", "#" + i);
-			if (inside && since % Math.max(o.optInt("every", 1), 1) == 0 && !Long.valueOf(total).equals(scheduleFired.get(id))) {
-				scheduleFired.put(id, total);
-				present(MessageSpec.of(o));
-			}
-		}
-		// Again at the next full minute.
-		timeLabel.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000 + 200);
-	}
-
-	private final Runnable scheduleTick = this::checkSchedule;
-
 	private void showClock(boolean temporary) {
 		clock.setText(new java.text.SimpleDateFormat("EEE dd.MM.  HH:mm", java.util.Locale.GERMANY).format(new java.util.Date()));
 		resetAnimation(footer);
@@ -890,132 +1001,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	private void zap(int step) {
 		channelTo((channel + step + playlist.urls.size()) % playlist.urls.size());
-	}
-
-	/**
-	 * Makes this the active message, pushed or scheduled, replacing the one before completely; an empty text only ends
-	 * the old one. A voice part that cannot be spoken (speech off, a video call, no audio for the text) is shown instead,
-	 * so that a reminder is never lost.
-	 */
-	private void present(MessageSpec m) {
-		// A text that replaces a shown one takes over the screen without fading out and in.
-		endMessage(m.text.isEmpty() || !m.screen());
-		if (m.text.isEmpty()) return;
-		active = m;
-		int generation = messageGeneration;
-		Log.i("minitv", "message: " + m.mode + ", " + m.showSeconds + " s on screen, " + m.repeat + " x with " + m.pause + " s pause");
-		if (m.screen()) showScreen(m);
-		String refused = m.voice() ? Speech.refusal() : null;
-		if (m.voice() && refused == null) {
-			// The screen part stays while the text is spoken; show_seconds counts from the end of the last repeat.
-			messageSpeech = Speech.say(m.text, Settings.speechVoice(), m.repeat, m.pause, rendered -> {
-				if (generation != messageGeneration) return;
-				// A text that could not be rendered is shown instead (the failure is already an error event).
-				if (!rendered && !m.screen()) showScreen(m);
-				startScreenTimer(m, generation);
-			});
-		} else {
-			if (refused != null) {
-				MqttService.error("speech", "message not spoken: " + refused, "not-spoken");
-				if (!m.screen()) showScreen(m);
-			}
-			startScreenTimer(m, generation);
-		}
-		reportMessage();
-	}
-
-	private void showScreen(MessageSpec m) {
-		fitMessage(m.text);
-		message.setText(m.text);
-		boolean full = screenShown && message.getVisibility() == View.VISIBLE && message.getAlpha() == 1f;
-		screenShown = true;
-		if (!full) {
-			int fade = ++screenFade;
-			message.animate().cancel();
-			if (message.getVisibility() != View.VISIBLE) {
-				message.setAlpha(0f);
-				message.setVisibility(View.VISIBLE);
-			}
-			Log.i("minitv", "message: fade in from alpha " + message.getAlpha());
-			message.animate().alpha(1f).setDuration(MESSAGE_FADE_IN_MS).setInterpolator(new DecelerateInterpolator())
-					.withEndAction(() -> {
-						if (fade == screenFade) Log.i("minitv", "message: fade in done, alpha " + message.getAlpha());
-					});
-		}
-		closeList();
-		reportMessage();
-	}
-
-	/** The screen part fades out; the message is over at once (keys work normally during the fade). */
-	private void hideScreen() {
-		if (!screenShown && message.getVisibility() != View.VISIBLE) return;
-		screenShown = false;
-		int fade = ++screenFade;
-		message.animate().cancel();
-		Log.i("minitv", "message: fade out from alpha " + message.getAlpha());
-		message.animate().alpha(0f).setDuration(MESSAGE_FADE_OUT_MS).setInterpolator(new AccelerateInterpolator())
-				.withEndAction(() -> {
-					if (fade != screenFade) return;
-					message.setVisibility(View.GONE);
-					Log.i("minitv", "message: fade out done, alpha " + message.getAlpha());
-				});
-		reportMessage();
-	}
-
-	/** The screen part goes show_seconds from now (0: it stays until a key is pressed). */
-	private void startScreenTimer(MessageSpec m, int generation) {
-		if (m.showSeconds <= 0 || !screenShown) return;
-		Log.i("minitv", "message: screen part ends in " + m.showSeconds + " s");
-		message.postDelayed(() -> {
-			if (generation != messageGeneration) return;
-			Log.i("minitv", "message: screen part ended after " + m.showSeconds + " s");
-			hideScreen();
-		}, m.showSeconds * 1000L);
-	}
-
-	/** Ends the active message (screen and voice) and any other speech; nothing of it fires afterwards. */
-	private void endMessage() {
-		endMessage(true);
-	}
-
-	/** The same; hide false leaves the text on the screen for the message that replaces it. */
-	private void endMessage(boolean hide) {
-		messageGeneration++;
-		messageSpeech = 0;
-		active = null;
-		if (hide) hideScreen();
-		Speech.stop();
-		reportMessage();
-	}
-
-	/** <base>/state: whether the screen part is shown, and the mode of the active message while any part of it runs. */
-	private void reportMessage() {
-		boolean shown = screenShown;
-		boolean running = active != null && (shown || Speech.busy(messageSpeech));
-		MqttService.messageChanged(shown, running ? active.mode : "");
-	}
-
-	/**
-	 * As large as fits the screen: the biggest size (160 sp down to 24 sp) at which no word is broken in the
-	 * middle and the whole text fits in the height.
-	 */
-	private void fitMessage(String text) {
-		DisplayMetrics metrics = getResources().getDisplayMetrics();
-		int width = metrics.widthPixels - message.getPaddingLeft() - message.getPaddingRight();
-		int height = metrics.heightPixels - message.getPaddingTop() - message.getPaddingBottom();
-		TextPaint paint = new TextPaint(message.getPaint());
-		for (int size = 160; size >= 24; size -= 4) {
-			paint.setTextSize(size * metrics.scaledDensity);
-			float widest = 0;
-			for (String word : text.split("\\s+")) widest = Math.max(widest, paint.measureText(word));
-			if (widest > width) continue;
-			StaticLayout layout = new StaticLayout(text, paint, width, Layout.Alignment.ALIGN_CENTER, 1f, 0f, false);
-			if (layout.getHeight() <= height) {
-				message.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
-				return;
-			}
-		}
-		message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
 	}
 
 	/**
@@ -1055,6 +1040,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private void playUrl(String url) {
 		if (player == null || url == null) return;
 		transientUrl = url;
+		lightScreen();
 		asHls = false;
 		noAudio = false;
 		closeList();
@@ -1082,8 +1068,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private void channelTo(int index) {
 		if (player == null || index < 0 || index >= playlist.urls.size()) return;
 		if (index != channel || transientUrl != null) announceChannel();
+		// The TV button of the radio comes back here.
+		if (Playlist.RADIO.equals(playlist.urls.get(index)) && !Playlist.RADIO.equals(playlist.urls.get(channel))) {
+			prefs.edit().putString("tv_name", playlist.names.get(channel)).apply();
+		}
 		transientUrl = null;
 		channel = index;
+		lightScreen();
 		showChannelLabel();
 		asHls = false;
 		noAudio = false;
@@ -1098,7 +1089,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private static final int ANNOUNCE_DELAY_MS = 600;
 	private final Runnable announce = () -> {
 		// Never over a message or a call, and never for an address played by cmd/play.
-		if (call.active() || transientUrl != null || screenShown || Speech.busy()) return;
+		if (call.active() || transientUrl != null || announcer.busy()) return;
 		Speech.announce(playlist.spoken.get(channel));
 	};
 
@@ -1143,6 +1134,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (!list.isOpen()) clock.setVisibility(View.GONE);
 		resetAnimation(footer);
 		Log.i("minitv", "tune channel " + channel + " at " + SystemClock.elapsedRealtime() + " ms since boot");
+		radio.setVisibility(radioOn() ? View.VISIBLE : View.GONE);
+		if (radioOn()) showPower(0);
+		else hidePower.run();
+		if (radioOn()) {
+			tuneRadio();
+			return;
+		}
 		if (Playlist.HDMI.equals(currentUrl())) {
 			tuneHdmi();
 			return;
@@ -1163,6 +1161,89 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		player.setMediaItem(item.build());
 		player.prepare();
 		player.play();
+	}
+
+	private boolean radioOn() {
+		return Playlist.RADIO.equals(currentUrl());
+	}
+
+	/**
+	 * The radio channel: the stations with a heart first, and the station chosen last playing (none until one is
+	 * chosen). The first page is loaded once; a failure is retried like a stream that does not start.
+	 */
+	private void tuneRadio() {
+		if (tvView.getVisibility() == View.VISIBLE) {
+			tvView.reset();
+			tvView.setVisibility(View.GONE);
+			video.setVisibility(View.VISIBLE);
+		}
+		player.stop();
+		player.clearMediaItems();
+		int request = ++radioRequest;
+		radio.setPlaying(prefs.getString("radio", null));
+		if (radio.loaded()) {
+			playStation(request);
+			return;
+		}
+		radio.start(ok -> {
+			if (request != radioRequest || player == null) return;
+			if (ok) playStation(request);
+			else failed("no radio stations", "radio-list");
+		});
+	}
+
+	private void playStation(int request) {
+		String id = prefs.getString("radio", null);
+		if (id == null) {
+			// Nothing chosen yet: the logos are the picture. Posted, because channelTo starts the clock of the red
+			// screen right after tune.
+			handler.post(this::streamUp);
+			return;
+		}
+		Radio.stream(id, url -> runOnUiThread(() -> {
+			if (request != radioRequest || player == null) return;
+			if (url == null) {
+				failed("no stream for this station", "radio-stream");
+				return;
+			}
+			handler.postDelayed(attemptTimeout, ATTEMPT_MS);
+			MediaItem.Builder item = new MediaItem.Builder().setUri(url);
+			if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+			player.setMediaItem(item.build());
+			player.prepare();
+			player.play();
+		}));
+	}
+
+	/** The radio's TV button: the TV channel watched before the radio, else the first stream of the playlist. */
+	private void backToTv() {
+		int index = playlist.names.indexOf(prefs.getString("tv_name", null));
+		for (int i = 0; index < 0 && i < playlist.urls.size(); i++) {
+			String url = playlist.urls.get(i);
+			if (!Playlist.HDMI.equals(url) && !Playlist.RADIO.equals(url)) index = i;
+		}
+		channelTo(index);
+	}
+
+	private void chooseStation(Radio.Item station) {
+		prefs.edit().putString("radio", station.id).apply();
+		asHls = false;
+		lightScreen();
+		tune();
+		scheduleNotice();
+	}
+
+	/**
+	 * Someone wants to watch or listen (the TV started, a channel or station chosen): a display darkened by voice or
+	 * MQTT comes back on. Retries of a stream do not count, so a dark display stays dark while it plays on.
+	 */
+	private void lightScreen() {
+		if (!Screen.isOff()) return;
+		try {
+			Screen.setOff(false);
+		} catch (java.io.IOException e) {
+			MqttService.error("screen", "cannot switch the display on: " + e.getMessage(), "screen");
+		}
 	}
 
 	/**
@@ -1222,6 +1303,12 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			report(true, "hdmi");
 			return;
 		}
+		// The radio has no picture to wait for, and its stations stay on the screen: never a red or yellow screen
+		// over them. A station that does not start is tried again all the same (failed).
+		if (radioOn()) {
+			report(false, "radio");
+			return;
+		}
 		report(false, "no-picture-yet");
 		long ms = Settings.noPictureSeconds() * 1000L;
 		notices.postDelayed(() -> showNotice(false), ms);
@@ -1229,7 +1316,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void showNotice(boolean late) {
-		if (pictureUp || call.active()) return;
+		if (pictureUp || call.active() || radioOn()) return;
 		boolean online = isOnline();
 		if (!online && !late) return;
 		notice.setBackgroundColor(online ? 0xFFC00000 : 0xFFE0C000);
@@ -1264,7 +1351,14 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (player == null) return;
 		attempts++;
 		streamError = code;
-		MqttService.error("stream", message + ", attempt " + attempts, code, attempts);
+		if (radioOn()) {
+			// Nothing about TV while the radio plays: a station that does not start is the radio's own error.
+			boolean silent = code.equals("no-first-frame");
+			MqttService.error("radio", (silent ? "the station did not start within " + ATTEMPT_MS / 1000 + " s" : message)
+					+ ", attempt " + attempts, silent ? "radio-no-sound" : code, attempts);
+		} else {
+			MqttService.error("stream", message + ", attempt " + attempts, code, attempts);
+		}
 		handler.removeCallbacks(attemptTimeout);
 		handler.removeCallbacks(stallRetry);
 		handler.removeCallbacks(nextAttempt);
@@ -1301,6 +1395,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	@Override
 	public void onRenderedFirstFrame() {
+		streamUp();
+	}
+
+	/** The first picture is up, or for the radio the sound (it has no picture) or the logos alone. */
+	private void streamUp() {
 		// The picture is up; now is a good time to load the speech model for the voice button.
 		if (!voicePreloaded) {
 			voicePreloaded = true;
@@ -1338,5 +1437,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		handler.removeCallbacks(stallRetry);
 		if (buffering) handler.postDelayed(stallRetry, STALL_MS);
 		if (state == Player.STATE_ENDED) failed("the stream ended", "ended");
+		if (state == Player.STATE_READY && radioOn() && !pictureUp) streamUp();
 	}
 }

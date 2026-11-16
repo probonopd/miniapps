@@ -69,8 +69,9 @@ final class Speech {
 	// The generation of the station name being rendered or spoken, 0 when there is none.
 	private static volatile int announcement;
 	private static volatile boolean speaking, ducked, inCall, allowedByConfig = true;
-	// Called on the main thread when a series starts or ends, or the TV is to be lowered or raised.
-	static volatile Runnable onChange;
+	// Called on the main thread when a series starts or ends, or the TV is to be lowered or raised: the TV and the
+	// message screen, whichever is there.
+	static final java.util.List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	/** Told on the main thread when a series has ended. */
 	interface Ended {
@@ -520,8 +521,7 @@ final class Speech {
 	}
 
 	private static void changed() {
-		Runnable listener = onChange;
-		if (listener != null) listener.run();
+		for (Runnable listener : listeners) listener.run();
 		MqttService.speakingChanged();
 	}
 }

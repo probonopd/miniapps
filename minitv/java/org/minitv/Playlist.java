@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 final class Playlist {
 	/** The address of the channel that shows the HDMI input instead of a stream. */
 	static final String HDMI = "hdmi:";
+	/** The address of the channel that shows the local radio stations. It is the last channel unless the playlist has it. */
+	static final String RADIO = "radio:";
+	static final String RADIO_NAME = "Radio";
 	// False on a device without the TV input framework (a smart display): the HDMI channel is then not there at all.
 	private static volatile boolean hdmiPresent = true;
 	private static final Pattern ALIASES = Pattern.compile("aliases=\"([^\"]*)\"");
@@ -55,6 +58,11 @@ final class Playlist {
 		}
 	}
 
+	/** A TV set (projector, TV box: the TV input framework is there), run with a remote; else a touch device. */
+	static boolean tvDevice() {
+		return hdmiPresent;
+	}
+
 	static File file() {
 		return new File(Environment.getExternalStorageDirectory(), "playlist.m3u");
 	}
@@ -73,9 +81,11 @@ final class Playlist {
 		Playlist playlist = new Playlist();
 		{
 			String line, name = null, aliases = null, zappId = null, said = null;
-			boolean hidden = false;
+			boolean hidden = false, radioListed = false;
 			while ((line = r.readLine()) != null) {
 				line = line.replace("﻿", "").trim();
+				// A playlist that places the radio channel (or hides it) decides where it is, and whether.
+				if (line.equals(RADIO)) radioListed = true;
 				if (line.startsWith("#EXTM3U")) {
 					playlist.guide = !line.contains("guide=\"off\"");
 				} else if (line.startsWith("#EXTINF")) {
@@ -98,28 +108,33 @@ final class Playlist {
 					said = null;
 					hidden = false;
 				} else if (!line.isEmpty() && line.charAt(0) != '#') {
-					int index = playlist.urls.size();
-					playlist.urls.add(line);
-					playlist.zappIds.add(zappId);
-					playlist.names.add(name == null || name.isEmpty() ? line : name);
-					playlist.spoken.add(said != null ? said : SpokenName.of(playlist.names.get(index)));
-					playlist.phrases.add(playlist.names.get(index));
-					playlist.owners.add(index);
-					if (aliases != null) {
-						for (String alias : aliases.split(";")) {
-							if (!alias.trim().isEmpty()) {
-								playlist.phrases.add(alias.trim());
-								playlist.owners.add(index);
-							}
-						}
-					}
+					playlist.add(line, name, zappId, said, aliases);
 					name = null;
 					aliases = null;
 					zappId = null;
 					said = null;
 				}
 			}
+			if (!radioListed && !playlist.urls.isEmpty()) playlist.add(RADIO, RADIO_NAME, null, null, null);
 		}
 		return playlist;
+	}
+
+	private void add(String url, String name, String zappId, String said, String aliases) {
+		int index = urls.size();
+		urls.add(url);
+		zappIds.add(zappId);
+		names.add(name == null || name.isEmpty() ? url : name);
+		spoken.add(said != null ? said : SpokenName.of(names.get(index)));
+		phrases.add(names.get(index));
+		owners.add(index);
+		if (aliases != null) {
+			for (String alias : aliases.split(";")) {
+				if (!alias.trim().isEmpty()) {
+					phrases.add(alias.trim());
+					owners.add(index);
+				}
+			}
+		}
 	}
 }
