@@ -45,6 +45,9 @@ final class Signaling {
 		void onAnswer(String id, JSONObject answer);
 
 		void onBye(String id);
+
+		/** On an MQTT thread: something new from one of the TVs (tv= lines). */
+		void onTv(Tv tv);
 	}
 
 	private final Settings s;
@@ -95,6 +98,39 @@ final class Signaling {
 		// A clean session: the broker forgets the subscriptions with every reconnect.
 		client.subscribeWith().topicFilter(s.mqttTopic + "/offer").qos(MqttQos.AT_LEAST_ONCE).send();
 		client.subscribeWith().topicFilter(s.mqttTopic + "/bye/+").qos(MqttQos.AT_LEAST_ONCE).send();
+		// The TVs: how they are (retained, so it comes at once) and the answers to commands.
+		for (Tv tv : s.tvs) {
+			for (String sub : TV_TOPICS) {
+				client.subscribeWith().topicFilter(tv.topic + "/" + sub).qos(MqttQos.AT_LEAST_ONCE).send();
+			}
+		}
+	}
+
+	private static final String[] TV_TOPICS = { "status", "state", "telemetry", "result" };
+
+	/** A command to a TV (minitv's topics below its own, cmd/message for instance); never retained. */
+	void sendToTv(Tv tv, String command, String payload) {
+		client.publishWith().topic(tv.topic + "/" + command).payload(payload.getBytes(StandardCharsets.UTF_8))
+				.qos(MqttQos.AT_LEAST_ONCE).send();
+	}
+
+	/** Whether this is one of a TV's topics: then it went to the TV, and true. */
+	private boolean tvMessage(String t, Mqtt3Publish p) {
+		for (Tv tv : s.tvs) {
+			for (String sub : TV_TOPICS) {
+				// Exact topics only: this device's own topic may lie below a TV's (tv/wohnzimmer/phone).
+				if (!t.equals(tv.topic + "/" + sub)) continue;
+				try {
+					tv.update(sub, new String(p.getPayloadAsBytes(), StandardCharsets.UTF_8));
+					listener.onTv(tv);
+				} catch (JSONException e) {
+					// An empty retained message (a topic cleared) or something not from minitv.
+					Log.w(TAG, "mqtt: " + t + ": " + e.getMessage());
+				}
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -103,6 +139,7 @@ final class Signaling {
 	 */
 	private void onMessage(Mqtt3Publish p) {
 		String t = p.getTopic().toString();
+		if (tvMessage(t, p)) return;
 		if (t.equals(s.mqttTopic + "/offer")) {
 			onOffer(p);
 		} else if (t.contains("/answer/")) {

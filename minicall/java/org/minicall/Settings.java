@@ -48,6 +48,8 @@ final class Settings {
 	final String displayName;
 	final List<String> stun;
 	final List<Contact> contacts;
+	/** TVs with minitv on the same broker: a button each, to send a message and see how they are (tv=NAME=TOPIC). */
+	final List<Tv> tvs;
 	final boolean autoAnswerContacts;
 	/** NaN: automatic. */
 	final double micGainDb;
@@ -84,6 +86,7 @@ final class Settings {
 		boolean mTls = true;
 		List<String> stunList = new ArrayList<>();
 		List<Contact> contactList = new ArrayList<>();
+		List<Tv> tvList = new ArrayList<>();
 		for (String[] e : kv) {
 			String k = e[0], v = e[1];
 			switch (k) {
@@ -132,6 +135,16 @@ final class Settings {
 					contactList.add(new Contact(v.substring(0, eq).trim(), uri));
 					break;
 				}
+				case "tv": {
+					int eq = v.indexOf('=');
+					if (eq <= 0) throw new IOException("tv: NAME=TOPIC (the topic= of the TV's mqtt.conf)");
+					String topic = v.substring(eq + 1).trim();
+					if (topic.isEmpty() || topic.contains("#") || topic.contains("+") || topic.endsWith("/")) {
+						throw new IOException("tv " + v + ": a topic without wildcards");
+					}
+					tvList.add(new Tv(v.substring(0, eq).trim(), topic, false));
+					break;
+				}
 				default: throw new IOException("unknown setting " + k);
 			}
 		}
@@ -153,6 +166,7 @@ final class Settings {
 			throw new IOException("web-auto-answer: contacts, all or off");
 		}
 		if (mHost.isEmpty() != mTopic.isEmpty()) throw new IOException("mqtt-host and mqtt-topic go together");
+		if (!tvList.isEmpty() && mHost.isEmpty()) throw new IOException("tv= needs the mqtt- settings (the TV's broker)");
 		if (mTopic.contains("#") || mTopic.contains("+")) throw new IOException("mqtt-topic: no wildcards");
 		sipUser = user;
 		sipPassword = password;
@@ -161,6 +175,19 @@ final class Settings {
 		displayName = name;
 		stun = Collections.unmodifiableList(stunList);
 		contacts = Collections.unmodifiableList(contactList);
+		// A device contact's minicall lives one level below its minitv (tv/wohnzimmer/call next to tv/wohnzimmer): that
+		// topic may be a TV, which then needs no tv= line. It shows only once minitv answers there.
+		for (Contact c : contactList) {
+			if (!c.uri.startsWith("mqtt:")) continue;
+			String topic = c.uri.substring(5);
+			int slash = topic.lastIndexOf('/');
+			if (slash <= 0) continue;
+			String parent = topic.substring(0, slash);
+			boolean known = false;
+			for (Tv tv : tvList) known |= tv.topic.equals(parent);
+			if (!known) tvList.add(new Tv(c.name, parent, true));
+		}
+		tvs = Collections.unmodifiableList(tvList);
 		autoAnswerContacts = answer.equals("contacts");
 		// Phones cancel their echo in call mode (voice call source and stream, speakerphone); the Echo Show's call
 		// path is silent, it has its own echo-cancelled source 6, a quiet one.

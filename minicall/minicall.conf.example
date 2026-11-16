@@ -27,6 +27,14 @@ display-name=Wohnzimmer
 #contact=Oma=sip:oma@sip.linphone.org
 #contact=Paul=web:Paul
 
+# --- TVs with minitv on the same broker (the mqtt- settings above). Optional: a device contact whose minicall
+# runs next to a minitv (contact=Echo=mqtt:tv/wohnzimmer/call, minitv on tv/wohnzimmer) is found by itself and needs
+# no line here. For other TVs:
+# A big button each: how the TV is (on, what is playing, a message on the screen, last used) and a dialog to send
+# it a message (shown, read out or both). The topic is the topic= of the TV's mqtt.conf; the broker user needs to
+# be allowed to read and write below it.
+#tv=Wohnzimmer=tv/wohnzimmer
+
 # Who is answered without anybody touching the device.
 #auto-answer=contacts         # SIP callers: contacts or off
 #web-auto-answer=contacts     # web callers: contacts, all (anyone with the page's broker login) or off

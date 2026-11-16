@@ -1,0 +1,287 @@
+/*
+ * Copyright (c) 2026 Simon Peter
+ *
+ * SPDX-License-Identifier: MIT
+ */
+package org.minicall;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * The dialogs for a TV: how it is and what became of the last message (live), and writing a message to it. For the
+ * family, not for setting the TV up (that is minitv-config.html): big buttons, plain words, few choices.
+ */
+final class TvDialogs {
+	private static final int RECENT_MAX = 4;
+	private final Activity activity;
+	private final SharedPreferences prefs;
+	// The TV dialog that is open, to follow what the TV reports.
+	private Dialog open;
+	private Tv openTv;
+	private TextView details, progress;
+	private Button end;
+
+	TvDialogs(Activity activity) {
+		this.activity = activity;
+		prefs = activity.getSharedPreferences("tv_messages", Activity.MODE_PRIVATE);
+	}
+
+	/** The TV's dialog: its state in words, the last message, and the buttons to send one or end it. */
+	void show(Tv tv) {
+		LinearLayout col = column();
+		col.addView(title(tv.name));
+		details = Ui.text(activity, "", 18, Ui.TEXT);
+		details.setLineSpacing(0, 1.2f);
+		col.addView(details, margins(0, 12));
+		progress = Ui.text(activity, "", 20, 0xff81c784);
+		progress.setTypeface(Typeface.DEFAULT_BOLD);
+		col.addView(progress, margins(0, 12));
+		Button send = Ui.button(activity, Tv.w("Nachricht senden", "Send a message"), Ui.GREEN, 24);
+		send.setOnClickListener(v -> compose(tv));
+		col.addView(send, bigButton());
+		end = Ui.button(activity, Tv.w("Nachricht beenden", "End the message"), Ui.BLUE, 22);
+		end.setOnClickListener(v -> {
+			// An empty message ends the one on the TV: its text and its voice.
+			if (send(tv, "")) Toast.makeText(activity, Tv.w("Beendet", "Ended"), Toast.LENGTH_SHORT).show();
+		});
+		col.addView(end, bigButton());
+		Button close = Ui.button(activity, Tv.w("Schließen", "Close"), Ui.GRAY, 22);
+		col.addView(close, bigButton());
+		Dialog d = dialog(col);
+		close.setOnClickListener(v -> d.dismiss());
+		d.setOnDismissListener(x -> {
+			if (open == d) open = null;
+		});
+		open = d;
+		openTv = tv;
+		refresh();
+		d.show();
+	}
+
+	/** Something new from a TV: the open dialog follows it. */
+	void refresh() {
+		if (open == null) return;
+		details.setText(android.text.TextUtils.join("\n", openTv.details()));
+		String p = openTv.messageProgress();
+		progress.setText(p == null ? "" : p);
+		progress.setVisibility(p == null ? View.GONE : View.VISIBLE);
+		end.setVisibility(openTv.messageActive() ? View.VISIBLE : View.GONE);
+	}
+
+	/** Writing a message: the text, how (shown, read out or both), how long it stays, how often it is read out. */
+	private void compose(Tv tv) {
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Nachricht an ", "Message to ") + tv.name));
+		EditText text = new EditText(activity);
+		text.setTextSize(22);
+		text.setTextColor(Ui.TEXT);
+		text.setHintTextColor(0xff78909c);
+		text.setHint(Tv.w("Was soll der Fernseher sagen?", "What should the TV say?"));
+		text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+				| InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+		text.setMinLines(2);
+		text.setBackground(Ui.rounded(activity, 0xff263238));
+		int pad = Ui.dp(activity, 12);
+		text.setPadding(pad, pad, pad, pad);
+		col.addView(text, margins(0, 12));
+		// The last texts, to send again with one touch (the same reminder every day).
+		List<String> recent = recent();
+		if (!recent.isEmpty()) {
+			col.addView(label(Tv.w("Zuletzt gesendet:", "Sent before:")));
+			for (String r : recent) {
+				Button b = Ui.button(activity, r, Ui.GRAY, 16);
+				b.setOnClickListener(v -> {
+					text.setText(r);
+					text.setSelection(r.length());
+				});
+				col.addView(b, margins(0, 6));
+			}
+		}
+		col.addView(label(Tv.w("Wie?", "How?")));
+		Choice mode = new Choice(new String[] { Tv.w("Zeigen", "Show"), Tv.w("Vorlesen", "Read out"), Tv.w("Beides", "Both") },
+				new Object[] { "text", "speech", "both" }, prefs.getInt("mode", 2));
+		col.addView(mode.row);
+		TextView howLong = label(Tv.w("Wie lange zeigen?", "Shown for how long?"));
+		col.addView(howLong);
+		// 0: until someone at the TV presses a key or touches the screen.
+		Choice seconds = new Choice(new String[] { "1 Min", "5 Min", "30 Min", Tv.w("Bis jemand drückt", "Until pressed") },
+				new Object[] { 60, 300, 1800, 0 }, prefs.getInt("seconds", 3));
+		col.addView(seconds.row);
+		TextView howOften = label(Tv.w("Wie oft vorlesen?", "Read out how often?"));
+		col.addView(howOften);
+		Choice repeat = new Choice(new String[] { "1 ×", "2 ×", "3 ×" }, new Object[] { 1, 2, 3 }, prefs.getInt("repeat", 0));
+		col.addView(repeat.row);
+		// Only the questions that matter for the chosen way.
+		mode.changed = () -> {
+			boolean shown = !"speech".equals(mode.value()), spoken = !"text".equals(mode.value());
+			howLong.setVisibility(shown ? View.VISIBLE : View.GONE);
+			seconds.row.setVisibility(shown ? View.VISIBLE : View.GONE);
+			howOften.setVisibility(spoken ? View.VISIBLE : View.GONE);
+			repeat.row.setVisibility(spoken ? View.VISIBLE : View.GONE);
+		};
+		mode.changed.run();
+		Button send = Ui.button(activity, Tv.w("Senden", "Send"), Ui.GREEN, 24);
+		col.addView(send, bigButton());
+		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 22);
+		col.addView(cancel, bigButton());
+		Dialog d = dialog(col);
+		cancel.setOnClickListener(v -> d.dismiss());
+		send.setOnClickListener(v -> {
+			String t = text.getText().toString().trim();
+			if (t.isEmpty()) {
+				text.setError(Tv.w("Bitte einen Text eingeben", "Please write a text"));
+				return;
+			}
+			JSONObject m = new JSONObject();
+			try {
+				m.put("text", t).put("mode", mode.value()).put("show_seconds", seconds.value()).put("repeat", repeat.value());
+			} catch (JSONException e) {
+				// put only throws for numbers that are not finite.
+				throw new IllegalStateException(e);
+			}
+			if (!send(tv, m.toString())) return;
+			tv.sent();
+			prefs.edit().putInt("mode", mode.selected).putInt("seconds", seconds.selected).putInt("repeat", repeat.selected)
+					.apply();
+			remember(t);
+			d.dismiss();
+			refresh();
+		});
+		// The keyboard at once: writing is what this dialog is for.
+		d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+		d.show();
+		text.requestFocus();
+	}
+
+	private boolean send(Tv tv, String payload) {
+		CallService s = CallService.get();
+		if (s == null || !s.sendToTv(tv, "cmd/message", payload)) {
+			Toast.makeText(activity, Tv.w("Keine Verbindung zum Server", "No connection to the server"), Toast.LENGTH_LONG).show();
+			return false;
+		}
+		return true;
+	}
+
+	private List<String> recent() {
+		List<String> list = new ArrayList<>();
+		try {
+			JSONArray a = new JSONArray(prefs.getString("recent", "[]"));
+			for (int i = 0; i < a.length(); i++) list.add(a.getString(i));
+		} catch (JSONException e) {
+			// Written only here; unreadable means start over.
+			prefs.edit().remove("recent").apply();
+		}
+		return list;
+	}
+
+	private void remember(String text) {
+		List<String> list = recent();
+		list.remove(text);
+		list.add(0, text);
+		JSONArray a = new JSONArray();
+		for (int i = 0; i < Math.min(RECENT_MAX, list.size()); i++) a.put(list.get(i));
+		prefs.edit().putString("recent", a.toString()).apply();
+	}
+
+	/** A row of buttons of which one is chosen (blue). */
+	private final class Choice {
+		final LinearLayout row = new LinearLayout(activity);
+		final List<Button> buttons = new ArrayList<>();
+		final Object[] values;
+		int selected;
+		Runnable changed;
+
+		Choice(String[] labels, Object[] values, int selected) {
+			this.values = values;
+			this.selected = selected >= 0 && selected < values.length ? selected : 0;
+			for (int i = 0; i < labels.length; i++) {
+				Button b = Ui.button(activity, labels[i], Ui.GRAY, 17);
+				int index = i;
+				b.setOnClickListener(v -> {
+					this.selected = index;
+					paint();
+					if (changed != null) changed.run();
+				});
+				// As high as the label needs ("Bis jemand drückt" takes two lines on a phone), at least a finger's width.
+				b.setMinHeight(Ui.dp(activity, 60));
+				LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+				lp.setMargins(Ui.dp(activity, 3), 0, Ui.dp(activity, 3), 0);
+				row.addView(b, lp);
+				buttons.add(b);
+			}
+			paint();
+		}
+
+		Object value() {
+			return values[selected];
+		}
+
+		private void paint() {
+			for (int i = 0; i < buttons.size(); i++) buttons.get(i).setBackground(Ui.rounded(activity, i == selected ? Ui.BLUE : Ui.GRAY));
+		}
+	}
+
+	private LinearLayout column() {
+		LinearLayout col = new LinearLayout(activity);
+		col.setOrientation(LinearLayout.VERTICAL);
+		int pad = Ui.dp(activity, 20);
+		col.setPadding(pad, pad, pad, pad);
+		return col;
+	}
+
+	private TextView title(String text) {
+		TextView t = Ui.text(activity, text, 28, Ui.TEXT);
+		t.setTypeface(Typeface.DEFAULT_BOLD);
+		return t;
+	}
+
+	private TextView label(String text) {
+		TextView t = Ui.text(activity, text, 18, Ui.DIM);
+		t.setPadding(0, Ui.dp(activity, 16), 0, Ui.dp(activity, 6));
+		return t;
+	}
+
+	private LinearLayout.LayoutParams margins(int left, int top) {
+		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT);
+		lp.setMargins(Ui.dp(activity, left), Ui.dp(activity, top), 0, 0);
+		return lp;
+	}
+
+	private LinearLayout.LayoutParams bigButton() {
+		LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 72));
+		lp.setMargins(0, Ui.dp(activity, 12), 0, 0);
+		return lp;
+	}
+
+	/** A dialog nearly as wide as the screen, dark like the app, scrolling when the keyboard is up. */
+	private Dialog dialog(View content) {
+		ScrollView scroll = new ScrollView(activity);
+		scroll.setBackground(Ui.rounded(activity, Ui.BACKGROUND));
+		scroll.addView(content);
+		Dialog d = new Dialog(activity, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+		d.setContentView(scroll);
+		d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+		d.getWindow().setLayout((int) (activity.getResources().getDisplayMetrics().widthPixels * 0.94),
+				ViewGroup.LayoutParams.WRAP_CONTENT);
+		return d;
+	}
+}

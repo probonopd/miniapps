@@ -71,12 +71,77 @@ Any of these three ways then works:
 
 The device can also call the PC: touch its button on the device, or `<minitv topic>/cmd/call` with `PC`.
 
+### Messages to a TV and how it is
+
+For every TV the app shows one wide button above the contacts. A device contact needs nothing more: its minicall
+lives one level below its minitv (`contact=Echo=mqtt:tv/wohnzimmer/call`, minitv on `tv/wohnzimmer`), so the app
+listens there and adds the TV, under the contact's name, as soon as minitv answers. Other TVs get a line
+`tv=NAME=TOPIC` (the `topic=` of the TV's minitv `mqtt.conf`, the same broker as the `mqtt-` settings). The button shows its name, a dot (green: on), and in one line what it is
+doing ("Läuft: ZDF", "An, aber kein Programm", "Zeigt eine Nachricht", "Aus oder nicht erreichbar"). Touching it
+opens the TV's dialog:
+
+- How it is, in plain words, live: on since, channel (or nothing playing), no picture / no internet, volume, a
+  video call, a message on the screen, speaking, when it was last used (key or touch), or since when it is off.
+- **Nachricht senden**: write a text (the last four are offered again with one touch), choose how (Zeigen,
+  Vorlesen, Beides), how long it stays on the screen (1, 5, 30 minutes, or until someone at the TV presses a key or
+  touches it) and how often it is read out (1 to 3 times). The choices are remembered.
+- What became of the message: sent, on the screen, being read out, ended (with the time), or refused (with
+  minitv's reason).
+- **Nachricht beenden** (while a message is on): ends it on the TV, text and voice.
+
+This is for the family, not for setting the TV up: that is `minitv/tools/config/minitv-config.html`. It uses
+minitv's `cmd/message` and its retained `status`, `state`, `telemetry` and `result` topics; the texts are German on
+a German phone and English otherwise.
+
 ### From minitv (MQTT)
 
 `<minitv topic>/cmd/call` with a contact's name calls it; empty or `hangup` ends the call. minitv sends the
 broadcasts `org.minicall.action.CALL` (extra `to`) and `org.minicall.action.HANGUP`; minicall's receiver takes them
 only from apps signed with the same key (signature permission `org.minicall.permission.CALL`), and even then only
 contacts can be called. For tests from `adb shell`: works where the shell is root (Echo Show), not on a phone.
+
+## Backup, a new device, a lost phone
+
+minicall has no keys of its own (yet): everything that makes a device reachable and decides whom it answers is in
+its `minicall.conf`, one per device. The app moves that file into its private storage at the first start and
+deletes it from the card, because it holds passwords.
+
+### What to back up
+
+| What | Where | Contains |
+|---|---|---|
+| each device's `minicall.conf` | **your own copy on the PC**: the device keeps only the one inside the app | the broker login (`mqtt-user`, `mqtt-password`), the SIP account (`sip-password`), the contacts, `babyphone=` |
+| the web page links (`call.html#...`) you gave out | your notes | the page's broker login for each person |
+
+Keep these copies encrypted (a password manager, an encrypted stick). There is no way to read the file back from
+a phone without root: if your copy is lost, write it again (`minicall.conf.example` explains every line). From a
+rooted device it can be read as root, also from anywhere through minitunnel
+(`minitunnel NAME shell cat /data/data/org.minicall/files/minicall.conf`); that prints the passwords, so do it
+only into a file you protect.
+
+### Replacing a device (new hardware, a new phone)
+
+1. Install minicall (`adb install -r -g minicall.apk`, or Obtainium on a phone).
+2. Copy that device's saved `minicall.conf` to `/sdcard/minicall.conf` and start the app; it takes the file and
+   deletes it from the card. On the Echo also: the firewall entry (`scripts/install-amazon-block.sh` of the Echo
+   setup) and `echowake.sh`, as for the first install.
+3. Nothing changes on the other devices: they know a device by its `mqtt-topic`, and the new one keeps the
+   topic of the old one. For SIP contacts, the same holds for the SIP address.
+
+### A lost or stolen phone (or device)
+
+Its `minicall.conf` contains the broker login, and minicall's call setup is not signed: with that login,
+anyone can call your devices as if they were one of their contacts, and start the babyphone of a device that
+lists that contact in `babyphone=`. So:
+
+1. On every other device, remove the lost device's contact line (and its name from `babyphone=`).
+2. Change the broker password, and write the new one into the `minicall.conf` (and minitv's `mqtt.conf`) of every
+   device that keeps using it. Better still, give each device its own broker user (most brokers allow several):
+   then only the lost device's user is deleted, and the others stay as they are.
+3. If it had a SIP account: change its password at the SIP provider.
+
+Signing the call setup like minitunnel does (each device's key pinned in the others' contacts) would make the
+broker login alone useless for calls; planned, see `minigate/DESIGN.md` (Security, 3.).
 
 ## How it works
 

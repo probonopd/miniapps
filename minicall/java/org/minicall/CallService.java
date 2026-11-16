@@ -248,6 +248,11 @@ public final class CallService extends Service {
 				}
 
 				@Override
+				public void onTv(Tv tv) {
+					main.post(CallService.this::notifyListener);
+				}
+
+				@Override
 				public void onBye(String id) {
 					main.post(() -> {
 						if (!id.equals(webId)) return;
@@ -649,6 +654,13 @@ public final class CallService extends Service {
 		} catch (java.io.IOException e) {
 			Log.w(TAG, "cannot recreate " + SCREEN_OFF + ": " + e.getMessage());
 		}
+	}
+
+	/** Sends a command to a TV; false when there is no MQTT connection to send it with. */
+	boolean sendToTv(Tv tv, String command, String payload) {
+		if (signaling == null) return false;
+		signaling.sendToTv(tv, command, payload);
+		return true;
 	}
 
 	private void notifyListener() {
