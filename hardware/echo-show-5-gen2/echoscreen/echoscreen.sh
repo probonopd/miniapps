@@ -18,8 +18,10 @@ BL=/sys/class/leds/lcd-backlight/brightness
 
 off=0
 saved=
-# Every start (boot, restart) forgets an old request: a dark Echo must never survive a power cycle.
+# Every start (boot, restart) forgets an old request: a dark Echo must never survive a power cycle,
+# and Android must get its write access to the backlight back.
 rm -f "$FLAG"
+chmod 0664 "$BL"
 while true; do
     if [ -e "$FLAG" ]; then
         if [ "$off" = 0 ]; then
@@ -27,19 +29,21 @@ while true; do
             if [ "$(getprop init.svc.aal)" = running ]; then
                 saved=$(cat "$BL")
                 echo 0 > "$BL"
+                # Android (automatic brightness, Amazon's day and night modes) keeps writing its level;
+                # resetting it afterwards made the dark display flash. Read-only stops those writes (also
+                # ours: root gets no write access to it either, hence after the 0).
+                chmod 0444 "$BL"
                 off=1
                 log -t echoscreen "display off (backlight was $saved)"
             else
                 log -t echoscreen "aal does not run: display left on, it could not be switched on again"
                 rm -f "$FLAG"
             fi
-        else
-            # Android's automatic brightness sets its own level at every light change: back to dark.
-            [ "$(cat "$BL")" = 0 ] || echo 0 > "$BL"
         fi
     elif [ "$off" = 1 ]; then
         # Never 0, which would leave the display dark (a request that came before Android had set any level).
         [ "${saved:-0}" -gt 0 ] || saved=90
+        chmod 0664 "$BL"
         echo "$saved" > "$BL"
         off=0
         log -t echoscreen "display on (backlight $saved)"
