@@ -18,8 +18,9 @@ import org.json.JSONObject;
 
 /**
  * Portals that have no form to press, only a JSON API behind their JavaScript. Built in for the big ones whose
- * sequence is known: Deutsche Bahn (as OpenWrt travelmate's login scripts send it) and conn4 (REWE, Kaufland,
- * B&B Hotels, Mövenpick, ibis budget, Maritim; the flow as binarynoise/CaptivePortalAutoLogin describes it).
+ * sequence is known: Deutsche Bahn (as OpenWrt travelmate's login scripts send it), and as
+ * binarynoise/CaptivePortalAutoLogin sends them: conn4 (REWE, Kaufland, B&B Hotels, Mövenpick, ibis budget,
+ * Maritim), UniFi guest portals, Cisco Meraki splash pages, Telekom HotSpot and Vodafone Hotspot.
  */
 final class ApiPortals {
 	/** Set when the portal is closed for now (conn4 outside opening hours): until then, epoch ms; else 0. */
@@ -40,8 +41,124 @@ final class ApiPortals {
 					return false;
 				}
 			}
+			String path = URI.create(url).getPath();
+			try {
+				if (path != null && path.startsWith("/guest/s/")) {
+					return unifi(http, url);
+				}
+				if ("hotspot.t-mobile.net".equals(host) && "/wlan/redirect.do".equals(path)) {
+					return telekom(http, url);
+				}
+				if ("hotspot.vodafone.de".equals(host)) {
+					return vodafone(http, url);
+				}
+			} catch (IOException | JSONException | RuntimeException e) {
+				Journal.log("API portal " + host + ": " + e.getMessage());
+				return false;
+			}
+		}
+		// Meraki: the splash page itself (where the redirects ended), not a hop on the way to it.
+		String host = page.host();
+		if (host != null && host.endsWith("network-auth.com")) {
+			try {
+				return meraki(http, page);
+			} catch (IOException | RuntimeException e) {
+				Journal.log("Meraki: " + e.getMessage());
+				return false;
+			}
 		}
 		return false;
+	}
+
+	/** UniFi guest portal: only one without any login (no password, voucher, payment, social or RADIUS). */
+	private static boolean unifi(Http http, String url) throws IOException, JSONException {
+		Http.Page c = http.get(URI.create(url).resolve("hotspotconfig").toString());
+		int brace = c.body.indexOf('{');
+		if (brace < 0) {
+			throw new IOException("hotspotconfig: " + c.code + " without JSON");
+		}
+		JSONObject cfg = new JSONObject(c.body.substring(brace));
+		JSONObject d = cfg.getJSONArray("data").getJSONObject(0);
+		if (!"ok".equals(cfg.getJSONObject("meta").optString("rc")) || !"none".equals(d.optString("auth"))) {
+			Journal.log("UniFi: this portal wants a login (auth " + d.optString("auth") + ")");
+			return false;
+		}
+		for (String k : new String[] { "facebook_enabled", "password_enabled", "payment_enabled", "radius_enabled",
+				"voucher_enabled", "wechat_enabled" }) {
+			if (d.optBoolean(k)) {
+				Journal.log("UniFi: this portal wants a login (" + k + ")");
+				return false;
+			}
+		}
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("Referer", url);
+		Http.Page r = http.request("POST", URI.create(url).resolve("login").toString(), "application/x-www-form-urlencoded",
+				new byte[0], h);
+		Journal.log("UniFi login: " + r.code + " " + brief(r.body));
+		// After a redirect the portal sent us on to the page we wanted: the probe tells whether that worked.
+		if (r.chain.size() > 1) {
+			return true;
+		}
+		brace = r.body.indexOf('{');
+		return brace >= 0 && "ok".equals(new JSONObject(r.body.substring(brace)).getJSONObject("meta").optString("rc"));
+	}
+
+	/** Cisco Meraki click-through splash: its "grant" next to the splash page. Sign-in ones need an account. */
+	private static boolean meraki(Http http, Http.Page page) throws IOException {
+		if (org.jsoup.Jsoup.parse(page.body).selectFirst("#signin_form") != null) {
+			Journal.log("Meraki: this splash page wants a login");
+			return false;
+		}
+		Http.Page r = http.get(URI.create(page.url).resolve("grant").toString());
+		Journal.log("Meraki grant: " + r.code + " at " + r.url);
+		return r.code < 400;
+	}
+
+	/** Telekom HotSpot with free access (Galeria and other shops). */
+	private static boolean telekom(Http http, String url) throws IOException, JSONException {
+		Http.Page r = http.request("POST", URI.create(url).resolve("/wlan/rest/freeLogin").toString(),
+				"application/json; charset=utf-8", "{\"rememberMe\":false}".getBytes(StandardCharsets.UTF_8), jsonHeaders());
+		JSONObject user = new JSONObject(r.body).optJSONObject("user");
+		String status = user == null ? null : user.optString("wlanLoginStatus");
+		Journal.log("Telekom free login: " + r.code + ", status " + status);
+		return "online".equals(status);
+	}
+
+	/** Vodafone Hotspot: the login profile its landing page offers (free ones need nothing else). */
+	private static boolean vodafone(Http http, String url) throws IOException, JSONException {
+		JSONObject s = new JSONObject(http.request("GET", URI.create(url).resolve("/api/v4/session").toString(), null, null,
+				jsonHeaders()).body);
+		String session = s.getString("session");
+		String profile = null;
+		JSONArray els = s.getJSONArray("landingPageElements");
+		for (int i = 0; i < els.length() && profile == null; i++) {
+			JSONObject e = els.optJSONObject(i);
+			if (e != null && "loginProfile".equals(e.optString("type"))) {
+				profile = e.getString("value");
+			}
+		}
+		if (profile == null) {
+			throw new IOException("no login profile on the landing page");
+		}
+		String access = s.getJSONObject("loginProfiles").getJSONObject(profile).getString("accessType");
+		JSONObject body = new JSONObject().put("loginProfile", Integer.parseInt(profile)).put("session", session)
+				.put("accessType", access);
+		Http.Page r = http.request("POST", URI.create(url).resolve("/api/v4/login?sessionID=" + enc(session)).toString(),
+				"application/json; charset=utf-8", body.toString().getBytes(StandardCharsets.UTF_8), jsonHeaders());
+		Journal.log("Vodafone login (" + access + "): " + r.code + " " + brief(r.body));
+		return new JSONObject(r.body).optBoolean("success");
+	}
+
+	private static Map<String, String> jsonHeaders() {
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("Accept", "application/json, text/plain, */*");
+		return h;
+	}
+
+	/** The start of an answer, on one line, for the log. */
+	static String brief(String body) {
+		String b = body.replaceAll("\\s+", " ").trim();
+		return b.length() > 200 ? b.substring(0, 200) + "..." : b;
 	}
 
 	private static final Pattern TOKEN = Pattern.compile("conn4\\.hotspot\\.wbsToken\\s*=\\s*\\{\\s*\"token\"\\s*:\\s*\"([^\"]+)\"");
@@ -147,8 +264,9 @@ final class ApiPortals {
 		for (JSONObject tariff : freeTariffs(session.optJSONArray("tariffs"))) {
 			JSONObject r = postJson(http, api + "register/free/", "authorization=" + enc("session=" + sid)
 					+ "&registration_type=terms-only&" + enc("registration[terms]") + "=1&tariff=" + tariff.getInt("id"));
+			// The whole answer: REWE says ok here and still keeps the gateway closed, and why is not known yet.
 			Journal.log("conn4: free tariff " + tariff.getInt("id") + " (" + tariff.optString("name") + "): "
-					+ (r.optBoolean("ok") ? "registered" : "refused"));
+					+ (r.optBoolean("ok") ? "registered" : "refused") + " " + brief(r.toString()));
 			if (r.optBoolean("ok")) {
 				return true;
 			}

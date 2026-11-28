@@ -573,6 +573,7 @@ public final class CaptiveService extends Service {
 		Strategies mem = new Strategies(this);
 		Http.Page page = p.page;
 		String keptUrl = page.url, keptHtml = page.body;
+		boolean silent = false;
 		for (Strategies.Way w : mem.order(ssid)) {
 			if (w == Strategies.Way.BROWSER && !cfg.webview) {
 				continue;
@@ -608,6 +609,18 @@ public final class CaptiveService extends Service {
 				how = w;
 				break;
 			}
+			// Some portals drop the association right after the login so that the client comes back with its new
+			// rights (Meraki, Aruba, UniFi); the WLAN also goes when the signal does. Neither is a refusal.
+			if (!wlan.usable(net)) {
+				Journal.log("WLAN went away during the portal, waiting for it to come back");
+				net = comeBack(wlan, ssid);
+				if (net == null) {
+					Journal.state("no WLAN");
+					Journal.result("\"" + ssid + "\" went away during the portal and did not come back");
+					return Outcome.NO_WLAN;
+				}
+				http = new Http(net);
+			}
 			// A failed attempt may have moved the portal on (new session, new page): start the next one fresh.
 			Probe again = Probe.run(http, cfg, null);
 			if (again.state == Probe.State.ONLINE) {
@@ -617,17 +630,45 @@ public final class CaptiveService extends Service {
 			if (again.state == Probe.State.PORTAL) {
 				page = again.page;
 			}
+			silent = again.state == Probe.State.OFFLINE;
 		}
 		if (how == null) {
 			keep(keptUrl, keptHtml);
 			Journal.result("portal not passed at " + p.page.host() + " on \"" + ssid + "\"");
-			return Outcome.REFUSED;
+			// A portal that went silent (uplink gone, or still switching us over) did not refuse us.
+			return silent ? Outcome.NO_ANSWER : Outcome.REFUSED;
 		}
 		mem.worked(ssid, how);
 		Journal.state("online");
 		Journal.result("portal passed (" + how + ") at " + p.page.host() + " on \"" + ssid + "\"");
 		wlan.reportWorking(net);
 		return Outcome.ONLINE;
+	}
+
+	/**
+	 * The same WLAN again after it went away during the portal: Android usually rejoins by itself within
+	 * seconds; else one join. null when it stays away (out of range).
+	 */
+	private Network comeBack(Wlan wlan, String ssid) throws InterruptedException {
+		for (int attempt = 0; attempt < 2; attempt++) {
+			for (int i = 0; i < 20; i++) {
+				Network n = wlan.network();
+				if (n != null && wlan.usable(n) && ssid.equals(wlan.currentSsid())) {
+					Journal.log("back on \"" + ssid + "\"");
+					return n;
+				}
+				Thread.sleep(1000);
+			}
+			if (attempt == 0) {
+				try {
+					wlan.join(ssid, null, 30000);
+				} catch (IOException e) {
+					Journal.log("cannot join \"" + ssid + "\" again: " + e.getMessage());
+					return null;
+				}
+			}
+		}
+		return null;
 	}
 
 	/**

@@ -219,7 +219,10 @@ final class BrowserNet {
 						rh.put(e.getKey(), String.join(", ", e.getValue()));
 					}
 				}
-				Journal.log("web stage: " + method + " " + url + " -> " + r.code);
+				String type = r.header("Content-Type");
+				// What a portal's API answered says why a login did not open the gateway (REWE says "ok" and stays shut).
+				Journal.log("web stage: " + method + " " + url + " -> " + r.code + (type != null && type.contains("json")
+						? " " + ApiPortals.brief(new String(r.data, StandardCharsets.UTF_8)) : ""));
 				return new JSONObject().put("s", r.code).put("r", r.reason).put("u", r.url).put("h", rh)
 						.put("b", new String(r.data, StandardCharsets.UTF_8)).toString();
 			} catch (IOException | JSONException | RuntimeException e) {

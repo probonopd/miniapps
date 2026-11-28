@@ -155,16 +155,16 @@ final class FormPasser {
 			Element button = null;
 			int bscore = Integer.MIN_VALUE;
 			for (Element b : f.select("button, input[type=submit], input[type=image]")) {
-				int s = clickScore(b, rules);
+				// One form may hold a member login and a way in without an account: only the login needs the password.
+				List<Element> own = fieldsOf(b, f);
+				int s = clickScore(b, rules) - (needsPassword(own) || panel(own) ? 15 : 0);
 				if (s > bscore) {
 					bscore = s;
 					button = b;
 				}
 			}
-			int score = (button == null ? Words.score(f.text()) : bscore) + (f.select("input[type=checkbox]").isEmpty() ? 0 : 2);
-			if (!f.select("input[type=password]").isEmpty() && cfg.password.isEmpty()) {
-				score -= 15;
-			}
+			int score = (button == null ? Words.score(f.text()) - (needsPassword(f.select(FIELDS)) ? 15 : 0) : bscore)
+					+ (f.select("input[type=checkbox]").isEmpty() ? 0 : 2);
 			if (!f.select("input[name=q], input[type=search]").isEmpty()) {
 				score -= 15;
 			}
@@ -182,7 +182,8 @@ final class FormPasser {
 		}
 		for (Element a : doc.select("a[href]")) {
 			String href = a.absUrl("href");
-			if (!href.startsWith("http")) {
+			// A jump within the page (table of contents of the terms) loads nothing new.
+			if (!href.startsWith("http") || a.attr("href").startsWith("#")) {
 				continue;
 			}
 			int s = clickScore(a, rules);
@@ -192,6 +193,71 @@ final class FormPasser {
 			}
 		}
 		return best;
+	}
+
+	private boolean needsPassword(List<Element> fields) {
+		if (!cfg.password.isEmpty()) {
+			return false;
+		}
+		for (Element e : fields) {
+			if (e.attr("type").equalsIgnoreCase("password")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** A part of the page that asks for a password reset, a voucher or a membership number: not the way in. */
+	private static boolean panel(List<Element> fields) {
+		for (Element e : fields) {
+			if (e.attr("type").equalsIgnoreCase("password")) {
+				continue;
+			}
+			if (Words.PAN.matcher(e.attr("name") + " " + e.id() + " " + e.attr("placeholder")).find()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The fields a button of form f sends that matter: those of its fieldset, or with fieldsets in the form and
+	 * the button outside them, the ones outside any fieldset; else those of its nearest ancestor that has any.
+	 */
+	private static List<Element> fieldsOf(Element button, Element f) {
+		Element fs = button.closest("fieldset");
+		if (fs != null && f.select("fieldset").contains(fs)) {
+			return fs.select(FIELDS);
+		}
+		if (!f.select("fieldset").isEmpty()) {
+			List<Element> out = new ArrayList<>();
+			for (Element e : f.select(FIELDS)) {
+				if (e.closest("fieldset") == null) {
+					out.add(e);
+				}
+			}
+			return out;
+		}
+		for (Element p = button.parent(); p != null && p != f; p = p.parent()) {
+			if (!p.select(FIELDS).isEmpty()) {
+				return p.select(FIELDS);
+			}
+		}
+		return f.select(FIELDS);
+	}
+
+	private static final String FIELDS = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit])"
+			+ ":not([type=button]):not([type=image]):not([type=reset]), select, textarea";
+
+	/** A box that only shows or hides a part of the page (CSS or script panels, popups), not a consent. */
+	private static boolean toggle(Element e) {
+		for (org.jsoup.nodes.Attribute a : e.attributes()) {
+			String k = a.getKey().toLowerCase(Locale.ROOT);
+			if (k.equals("aria-controls") || k.equals("aria-haspopup") || k.matches("data-.*(fieldset|toggle|target|panel)")) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static int clickScore(Element e, List<Config.Rule> rules) {
@@ -224,7 +290,7 @@ final class FormPasser {
 				case "submit": case "image": case "button": case "reset": case "file":
 					break;
 				case "checkbox":
-					if (Words.tickable(e.hasAttr("required"), checkboxText(e))) {
+					if (e.hasAttr("required") || !toggle(e) && Words.tickable(false, checkboxText(e))) {
 						fields.add(new String[] { name, e.hasAttr("value") ? e.attr("value") : "on" });
 					}
 					break;
@@ -267,7 +333,8 @@ final class FormPasser {
 		if (button != null && button.hasAttr("formaction")) {
 			action = button.absUrl("formaction");
 		}
-		if (f.attr("method").equalsIgnoreCase("post")) {
+		String method = button != null && button.hasAttr("formmethod") ? button.attr("formmethod") : f.attr("method");
+		if (method.equalsIgnoreCase("post")) {
 			return new Step(what + " to " + action, "POST", action, q.toString());
 		}
 		String url = action.replaceFirst("#.*", "").replaceFirst("\\?.*", "") + "?" + q;
@@ -276,14 +343,16 @@ final class FormPasser {
 
 	/** What a checkbox is about: its label (by for= or around it), its name and id. */
 	private static String checkboxText(Element e) {
-		StringBuilder t = new StringBuilder(e.attr("name") + " " + e.id());
+		StringBuilder t = new StringBuilder(e.attr("name") + " " + e.id() + " " + e.attr("aria-label"));
 		if (!e.id().isEmpty()) {
 			for (Element l : e.ownerDocument().select("label[for=" + e.id() + "]")) {
 				t.append(' ').append(l.text());
 			}
 		}
 		Element p = e.closest("label");
-		t.append(' ').append(p != null ? p.text() : e.parent() != null ? e.parent().text() : "");
+		// Never a big block: it would mix in the words of the boxes around it (or of the whole page).
+		String around = p != null ? p.text() : e.parent() != null ? e.parent().text() : "";
+		t.append(' ').append(around.length() < 120 ? around : "");
 		return t.toString();
 	}
 

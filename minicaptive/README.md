@@ -14,7 +14,9 @@ A foreground service runs a loop (modeled on OpenWrt's travelmate):
    No answer at all on an open WLAN: the gateway is asked too, since some portals hide even DNS until accepted.
 2. **Portal** (a probe was intercepted), in this order:
    - **Known API portals** without a form (Deutsche Bahn WIFIonICE / station WLANs: the requests OpenWrt
-     travelmate's login scripts send).
+     travelmate's login scripts send; conn4 (REWE, Maritim, Sparkasse), UniFi guest portals without a login,
+     Cisco Meraki click-through splash pages, Telekom HotSpot free access and Vodafone Hotspot: the requests
+     binarynoise/CaptivePortalAutoLogin sends).
    - **WISPr 1.0**: the smart-client XML many hotspot gateways hide in the page; logs in at its `LoginURL`
      (empty or configured credentials), follows proxy and "pending" replies.
    - **Plain HTTP** (fast, no browser): follows redirects, meta refresh, script redirects and frames, keeps
@@ -26,10 +28,17 @@ A foreground service runs a loop (modeled on OpenWrt's travelmate):
      input), and `role=checkbox` elements: native click, then the label, then the property setter that
      framework-controlled inputs listen to, with input/change events.
    - Checkboxes: everything is ticked (terms, AGB, privacy, unknown ones) except advertising consent
-     (newsletter, offers, marketing) that the portal does not mark as required. Buttons are scored in German,
+     (newsletter, offers, marketing) that the portal does not mark as required, and boxes that only open a part
+     of the page (member login, forgotten password, voucher, popups). A button whose own fields (its fieldset)
+     ask for a password, a voucher or a membership is passed over for one that gets online without an account
+     ("ohne Mitglied zu werden", "without registration"). Buttons are scored in German,
      English, French, Spanish, Italian and Dutch; leaving, paying, signing up, social logins, language
      switches and router functions (reset, reboot, firmware) are avoided.
-   - A page that defeats both is kept in the app's `files/pages/` (newest 20) for writing a rule.
+   - A page that defeats both is kept (newest 20) for writing a rule: in `/sdcard/minicaptive/pages/` with "Log to
+     file" on, else in the app's `files/pages/`.
+   - WLAN gone during the portal (some portals drop the association after the login so that the client comes
+     back with its new rights, or the signal went): minicaptive waits for Android to rejoin (else joins once
+     itself) and probes again; that is not counted as a refusal.
 3. **Which WLAN** (the dropdown, `ssid=`):
    - **A chosen WLAN**: joins it by itself and goes back to it whenever Android switches elsewhere. An open one
      is added automatically; one with a password must be saved once by hand. When its portal cannot be passed

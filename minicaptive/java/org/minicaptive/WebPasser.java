@@ -58,6 +58,11 @@ final class WebPasser {
 			int idle = 0;
 			for (int round = 0; round < ROUNDS; round++) {
 				Thread.sleep(4000);
+				// Clicking on in a WLAN that is gone only fills the log; the caller sees the loss and waits for it.
+				if (cm.getNetworkCapabilities(network) == null) {
+					Journal.log("web stage: the WLAN is gone");
+					break;
+				}
 				String did = eval(script(), 10);
 				Journal.log("web stage: " + did);
 				Thread.sleep(4000);
@@ -212,7 +217,8 @@ final class WebPasser {
 			put(person, p.getKey(), p.getValue());
 		}
 		return "(" + JS + ")(" + JSONObject.quote(Words.POSITIVE) + "," + JSONObject.quote(Words.NEGATIVE) + "," + JSONObject.quote(Words.MARKETING) + ","
-				+ fill + "," + person + "," + JSONObject.quote(cfg.user) + ")";
+				+ fill + "," + person + "," + JSONObject.quote(cfg.user) + "," + JSONObject.quote(Words.NO_ACCOUNT) + ","
+				+ JSONObject.quote(Words.PANEL) + "," + JSONObject.quote(Words.CONSENT) + "," + !cfg.password.isEmpty() + ")";
 	}
 
 	private static void put(JSONObject o, String k, String v) {
@@ -224,8 +230,24 @@ final class WebPasser {
 	}
 
 	/** ES5: the Echo Show's WebView is old. */
-	private static final String JS = "function(P,N,MK,RULES,PERSON,USER){"
-			+ "var pos=new RegExp(P,'i'),neg=new RegExp(N,'i'),mk=new RegExp(MK,'i'),out=[],best=null,bs=0;"
+	private static final String JS = "function(P,N,MK,RULES,PERSON,USER,NA,PA,CO,HASPW){"
+			+ "var pos=new RegExp(P,'i'),neg=new RegExp(N,'i'),mk=new RegExp(MK,'i'),na=new RegExp(NA,'i'),"
+			+ "pa=new RegExp(PA,'i'),co=new RegExp(CO,'i'),out=[],best=null,bs=0;"
+			// The fields a button sends, as FormPasser.fieldsOf picks them: its fieldset, the ones outside all
+			// fieldsets of its form, or those of its nearest ancestor that has any.
+			+ "var FIELDS='input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit])"
+			+ ":not([type=button]):not([type=image]):not([type=reset]),select,textarea';"
+			+ "function fieldsOf(e){var fs=e.closest?e.closest('fieldset'):null,f=e.closest?e.closest('form'):null;"
+			+ "if(fs){return [].slice.call(fs.querySelectorAll(FIELDS));}"
+			+ "if(f&&f.querySelector('fieldset')){return [].filter.call(f.querySelectorAll(FIELDS),function(x){return !x.closest('fieldset');});}"
+			+ "for(var p=e.parentElement;p;p=p.parentElement){var l=p.querySelectorAll(FIELDS);if(l.length){return [].slice.call(l);}}"
+			+ "return [];}"
+			// A member login, password reset or voucher: not the way in without an account.
+			+ "function aside(e){return fieldsOf(e).some(function(x){return x.type=='password'?!HASPW&&shown(x)"
+			+ ":pa.test((x.name||'')+' '+(x.id||'')+' '+(x.placeholder||''));});}"
+			+ "function toggle(c){for(var i=0;i<c.attributes.length;i++){var k=c.attributes[i].name.toLowerCase();"
+			+ "if(k=='aria-controls'||k=='aria-haspopup'||/^data-.*(fieldset|toggle|target|panel)/.test(k)){return true;}}"
+			+ "return false;}"
 			+ "function glob(g){return new RegExp('^'+g.replace(/[.+?^${}()|[\\]\\\\]/g,'\\\\$&').replace(/\\*/g,'.*')+'$','i');}"
 			+ "function docs(d,l){l.push(d);var f=d.querySelectorAll('iframe,frame');for(var i=0;i<f.length;i++){"
 			+ "try{if(f[i].contentDocument){docs(f[i].contentDocument,l);}}catch(e){}}return l;}"
@@ -255,7 +277,8 @@ final class WebPasser {
 			+ "var own=inp?'':(c.innerText||''),nx=c.nextSibling?(c.nextSibling.textContent||''):'',"
 			+ "pt=c.parentElement?(c.parentElement.innerText||''):'';"
 			+ "lt+=' '+(lab?lab.innerText:own?own:nx.trim()?nx:(pt.length<120?pt:''));"
-			+ "if(mk.test(lt)&&!c.required&&c.getAttribute('aria-required')!='true'){out.push('leave '+(c.name||c.id));return;}"
+			+ "if((mk.test(lt)||toggle(c)||pa.test(lt)&&!co.test(lt))&&!c.required&&c.getAttribute('aria-required')!='true')"
+			+ "{out.push('leave '+(c.name||c.id));return;}"
 			+ "try{c.click();}catch(e){}if(!on()&&lab){lab.click();}"
 			+ "if(!on()&&inp){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked').set.call(c,true);"
 			+ "fire(c,'click');fire(c,'input');fire(c,'change');}"
@@ -266,13 +289,16 @@ final class WebPasser {
 			+ "var k=/e-?mail/.test(h)?'email':/room|zimmer|chambre|habitaci/.test(h)?'room':/name/.test(h)?'name':null;"
 			+ "if(k&&PERSON[k]){set(e,PERSON[k]);}});"
 			+ "[].forEach.call(d.querySelectorAll('button,input[type=submit],input[type=button],input[type=image],a,"
-			+ "[role=button],[onclick],div,span'),function(e){if(!shown(e)){return;}var t=text(e),lt=t.toLowerCase(),s=0;"
+			+ "[role=button],[onclick],div,span'),function(e){if(!shown(e)||e.disabled||e.getAttribute('aria-disabled')=='true')"
+			+ "{return;}var t=text(e),lt=t.toLowerCase(),s=0;"
 			+ "if(!t||t.length>80){return;}"
 			// Script-made buttons are often a div with a click handler: count it if it looks clickable.
 			+ "if((e.tagName=='DIV'||e.tagName=='SPAN')&&!e.onclick&&!e.hasAttribute('onclick')"
 			+ "&&e.ownerDocument.defaultView.getComputedStyle(e).cursor!='pointer'&&!/btn|button/i.test(e.className)){return;}"
 			+ "for(var i=0;i<clicks.length;i++){if(lt.indexOf(clicks[i])>=0){s=100;}}"
-			+ "if(!s){s=(neg.test(t)?-20:0)+(pos.test(t)?10:0);if(s>0&&e.tagName!='A'){s+=3;}}"
+			+ "if(!s){s=(neg.test(t)?-20:0)+(pos.test(t)?10:0)+(na.test(t)?5:0);if(s>0&&e.tagName!='A'){s+=3;}"
+			// One page may hold a member login and a way in without an account: only the login needs the password.
+			+ "if(s>0&&aside(e)){s-=15;}}"
 			+ "if(e.tagName=='A'&&/^\\s*(#|javascript:void)/.test(e.getAttribute('href')||'')&&!e.onclick){s-=2;}"
 			+ "if(s>0&&s>=bs){bs=s;best=e;}});});"
 			+ "if(best){out.push('click \"'+text(best)+'\"');best.click();}"
