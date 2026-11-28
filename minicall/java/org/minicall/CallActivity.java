@@ -118,9 +118,10 @@ public final class CallActivity extends Activity implements CallService.Listener
 					return false;
 				}
 				int w = Math.max(1, root.getWidth()), h = Math.max(1, root.getHeight());
-				// Drag the picture with the finger: the cut-out moves the opposite way.
-				panX += dx * 2f / w;
-				panY -= dy * 2f / h;
+				// Drag the picture with the finger: it follows the finger (dx, dy are previous-minus-current, and
+				// GL's y points up, so the finger-follow signs are -dx and +dy).
+				panX -= dx * 2f / w;
+				panY += dy * 2f / h;
 				applyZoom();
 				return true;
 			}
