@@ -102,6 +102,9 @@ type Tunnel struct {
 	wg       sync.WaitGroup
 }
 
+// ErrBusy: the device has another tunnel open.
+var ErrBusy = errors.New(signal.ReasonBusy)
+
 // Timeouts of opening a tunnel.
 var (
 	ReplyLimit   = 30 * time.Second
@@ -165,6 +168,9 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 			}
 			switch b.Kind {
 			case signal.KindRefuse:
+				if b.Reason == signal.ReasonBusy {
+					return nil, fmt.Errorf("%s refused: %w", d.Name, ErrBusy)
+				}
 				return nil, fmt.Errorf("%s refused: %s", d.Name, b.Reason)
 			case signal.KindAnswer:
 				if err := peer.Accept(b.SDP); err != nil {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/probonopd/miniapps/minitunnel/internal/androiddns"
+	"github.com/probonopd/miniapps/minitunnel/internal/callsign"
 	"github.com/probonopd/miniapps/minitunnel/internal/client"
 	"github.com/probonopd/miniapps/minitunnel/internal/device"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
@@ -47,8 +50,8 @@ On the PC:
   minitunnel NAME forward                    keep a tunnel open and print its adb address
   minitunnel NAME self-update BINARY         replace minitunnel on the device (rolls back if it fails)
 
-On the device (started by init):
-  minitunnel serve [--dir /data/minitunnel]
+On the device (started by init, or as root by a Magisk module with --uid and --gids):
+  minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
 `
 
 func main() {
@@ -72,6 +75,8 @@ func main() {
 		err = provisionCmd(os.Args[2:])
 	case "list":
 		err = list()
+	case "call-key", "call-sign", "call-verify":
+		err = callCmd(os.Args[1], os.Args[2:])
 	case "sha256":
 		// For the device's update script: Android 7 has no sha256sum, and the new binary must not vouch for itself.
 		err = sha256File(os.Args[2:])
@@ -89,7 +94,14 @@ func main() {
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dir := fs.String("dir", provision.Dir, "the service's directory")
+	uid := fs.Int("uid", -1, "run as this uid (when started as root by something other than init)")
+	gids := fs.String("gids", "", "with --uid: the groups, the first one primary, comma separated")
 	fs.Parse(args)
+	if *uid >= 0 {
+		if err := dropRoot(*uid, *gids); err != nil {
+			return err
+		}
+	}
 	// Installed but not provisioned yet: wait quietly instead of failing (init would restart it every few seconds).
 	for logged := false; ; {
 		if _, err := os.Stat(filepath.Join(*dir, device.ConfigFile)); err == nil {
@@ -120,6 +132,32 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	return s.Run(ctx)
+}
+
+// dropRoot gives up root for uid and groups. Init does this itself from the .rc file; a Magisk module's service
+// script has no such means (its busybox cannot set a uid without a user name, which the service's uid has not).
+func dropRoot(uid int, gids string) error {
+	var groups []int
+	for _, g := range strings.Split(gids, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(g))
+		if err != nil {
+			return fmt.Errorf("--gids %q: %v", gids, err)
+		}
+		groups = append(groups, n)
+	}
+	if err := syscall.Setgroups(groups); err != nil {
+		return fmt.Errorf("setgroups: %v", err)
+	}
+	if err := syscall.Setgid(groups[0]); err != nil {
+		return fmt.Errorf("setgid: %v", err)
+	}
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("setuid: %v", err)
+	}
+	if os.Getuid() != uid || os.Geteuid() != uid {
+		return errors.New("still root after setuid")
+	}
+	return nil
 }
 
 func ownerPath() (string, error) {
@@ -226,6 +264,62 @@ func provisionCmd(args []string) error {
 	return nil
 }
 
+// callCmd serves minicall, which runs this binary (bundled in its APK) for its babyphone requests:
+//
+//	call-key --key FILE                  the device's own key (created at the first call); prints its public half
+//	call-sign --key FILE --to TOPIC      stdin: the offer (JSON); stdout: the signed request
+//	call-verify --to TOPIC --trusted KEY stdin: a signed request; stdout: {"payload","nonce","from"}; exit 1 if refused
+func callCmd(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	keyFile := fs.String("key", "", "the device's own key file")
+	to := fs.String("to", "", "the MQTT topic of the device the request is for")
+	trusted := fs.String("trusted", "", "the public key the request must be signed with")
+	fs.Parse(args)
+	switch cmd {
+	case "call-key":
+		k, err := callsign.Key(*keyFile)
+		if err != nil {
+			return err
+		}
+		fmt.Println(callsign.Line(k))
+		return nil
+	case "call-sign":
+		if *to == "" {
+			return errors.New("--to is needed")
+		}
+		k, err := keys.Load(*keyFile, "")
+		if err != nil {
+			return err
+		}
+		payload, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		msg, err := callsign.Sign(k, *to, string(payload), time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(msg))
+		return nil
+	default:
+		pub, err := keys.Decode(*trusted)
+		if err != nil || *to == "" {
+			return errors.New("--to and --trusted (a public key) are needed")
+		}
+		msg, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		c, err := callsign.Verify(msg, *to, pub, time.Now())
+		if err != nil {
+			return err
+		}
+		out, _ := json.Marshal(c)
+		fmt.Println(string(out))
+		return nil
+	}
+}
+
 func sha256File(args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: minitunnel sha256 FILE")
@@ -265,6 +359,13 @@ type tunnel struct {
 func connect(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay bool) (*tunnel, error) {
 	fmt.Fprintf(os.Stderr, "minitunnel: connecting to %s ...\n", d.Name)
 	t, err := client.Open(ctx, k, d, relay)
+	// The device notices the end of the previous tunnel about a second after the PC has closed it, so a command
+	// right after another one finds it still busy. A few tries cost a few KB of broker traffic; a tunnel that is
+	// really open elsewhere still refuses after them.
+	for try := 1; try <= 4 && errors.Is(err, client.ErrBusy); try++ {
+		time.Sleep(2 * time.Second)
+		t, err = client.Open(ctx, k, d, relay)
+	}
 	if err != nil {
 		return nil, err
 	}

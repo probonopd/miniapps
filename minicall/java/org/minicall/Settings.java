@@ -20,7 +20,9 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 /**
@@ -71,15 +73,17 @@ final class Settings {
 	final boolean mqttTls;
 	final String webAnswer;
 	/**
-	 * Device contacts that may watch and listen without a ring and without anything on this screen (babyphone);
-	 * empty: nobody. The device's own choice, since it turns camera and microphone on unnoticed.
+	 * Device contacts that may watch and listen without a ring and without anything on this screen (babyphone), each
+	 * with the public key its requests must be signed with (babyphone-key=NAME KEY); empty: nobody. The device's own
+	 * choice, since it turns camera and microphone on unnoticed.
 	 */
-	final List<String> babyphoneFrom;
+	final Map<String, String> babyphoneKeys;
 
 	private Settings(List<String[]> kv, boolean telephony) throws IOException {
 		String user = "", password = "", domain = "", transport = "udp", name = "minicall", answer = "contacts";
 		double gain = Double.NaN, speakerGain = Double.NaN;
-		String audioMode = "auto", self = "auto", processing = "webrtc", baby = "";
+		String audioMode = "auto", self = "auto", processing = "webrtc";
+		Map<String, String> babyKeys = new LinkedHashMap<>();
 		int source = -1, width = 0, height = 0, fps = 30, bitrate = 0;
 		String mHost = "", mUser = "", mPassword = "", mTopic = "", web = "contacts";
 		int mPort = 8883;
@@ -102,7 +106,17 @@ final class Settings {
 				case "mic-source": source = Integer.parseInt(v); break;
 				case "audio-mode": audioMode = v; break;
 				case "self-view": self = v; break;
-				case "babyphone": baby = v; break;
+				case "babyphone":
+					throw new IOException("babyphone= is replaced by babyphone-key=NAME KEY: the watching phone's key "
+							+ "(shown in its minicall app), so that the broker login alone cannot start the babyphone");
+				case "babyphone-key": {
+					String[] p = v.trim().split("\\s+");
+					if (p.length != 2 || !p[1].matches("[A-Za-z0-9+/]{43}=")) {
+						throw new IOException("babyphone-key: NAME KEY (the key as the phone's minicall app shows it)");
+					}
+					babyKeys.put(p[0], p[1]);
+					break;
+				}
 				case "audio-processing": processing = v; break;
 				case "video-size": {
 					if (v.equals("auto")) {
@@ -208,11 +222,16 @@ final class Settings {
 		mqttTopic = mTopic;
 		mqttTls = mTls;
 		webAnswer = web;
-		List<String> babies = new ArrayList<>();
-		for (String n : baby.split(",")) {
-			if (!n.trim().isEmpty()) babies.add(n.trim());
+		for (String n : babyKeys.keySet()) {
+			Contact c = null;
+			for (Contact k : contactList) {
+				if (k.name.equals(n)) c = k;
+			}
+			if (c == null || !c.uri.startsWith("mqtt:")) {
+				throw new IOException("babyphone-key=" + n + ": needs a device contact (contact=" + n + "=mqtt:...)");
+			}
 		}
-		babyphoneFrom = Collections.unmodifiableList(babies);
+		babyphoneKeys = Collections.unmodifiableMap(babyKeys);
 	}
 
 	boolean hasMqtt() {

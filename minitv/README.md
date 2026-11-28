@@ -177,7 +177,9 @@ Microphone choice: with a USB headset and a USB webcam that has a microphone, An
 card (the other one is dropped, so the sound can end up on the built-in speaker). A second root loop of the same module
 (`tools/audioroute/`, see [USB-AUDIO.md](../USB-AUDIO.md)) keeps the sound on the headset and makes the webcam's
 microphone the input (for every app, the call's `VOICE_COMMUNICATION` capture included), whatever the plug order. Without
-the webcam the headset microphone is used, without the headset Android's normal behavior applies.
+the webcam the headset microphone is used, without the headset Android's normal behavior applies. The same loop turns
+the hardware volume of a USB speaker or headset to its maximum (`usbvolume`, after every plug-in): Android never touches
+it, and some devices start too quiet even at Android's full volume.
 
 Picture only: the room page is stripped to the video. A style sheet hides the known logos and name tags, and a script
 hides every element of the page that has no video inside, every 0.7 s, so that logos (some servers show their own),

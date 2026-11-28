@@ -171,10 +171,65 @@ final class TvDialogs {
 		text.requestFocus();
 	}
 
+	/** Something that cannot be done now, and why, in words a caller understands; one button to close it. */
+	void notice(String title, String why) {
+		LinearLayout col = column();
+		col.addView(title(title));
+		TextView text = Ui.text(activity, why, 20, Ui.TEXT);
+		text.setLineSpacing(0, 1.2f);
+		col.addView(text, margins(0, 12));
+		Button ok = Ui.button(activity, "OK", Ui.GRAY, 22);
+		col.addView(ok, bigButton());
+		Dialog d = dialog(col);
+		ok.setOnClickListener(v -> d.dismiss());
+		d.show();
+	}
+
+	/**
+	 * How to let this phone watch a device as a babyphone: the line for the watched device's minicall.conf, to copy.
+	 * The name in it must be the watched device's contact name for this phone.
+	 */
+	void babyphoneKey(String name, String key) {
+		String line = "babyphone-key=" + name + " " + key;
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Babyphone einrichten", "Set up babyphone")));
+		TextView how = Ui.text(activity, Tv.w(
+				"Damit dieses Telefon ein Gerät als Babyphone sehen darf, gehört diese Zeile in die minicall.conf "
+						+ "des beobachteten Geräts. Der Name muss so heißen wie dieses Telefon dort in seiner "
+						+ "contact=-Zeile. Der Schlüssel ist nicht geheim; den passenden geheimen Teil hat nur dieses Telefon.",
+				"So that this phone may watch a device as a babyphone, this line goes into the watched device's "
+						+ "minicall.conf. The name must be this phone's name in that device's contact= line. The key is "
+						+ "no secret; only this phone has its secret part."), 17, Ui.TEXT);
+		how.setLineSpacing(0, 1.2f);
+		col.addView(how, margins(0, 12));
+		TextView code = Ui.text(activity, line, 15, Ui.TEXT);
+		code.setTypeface(android.graphics.Typeface.MONOSPACE);
+		code.setTextIsSelectable(true);
+		code.setBackground(Ui.rounded(activity, 0xff263238));
+		int pad = Ui.dp(activity, 12);
+		code.setPadding(pad, pad, pad, pad);
+		col.addView(code, margins(0, 16));
+		Button copy = Ui.button(activity, Tv.w("Kopieren", "Copy"), Ui.BLUE, 22);
+		copy.setOnClickListener(v -> {
+			android.content.ClipboardManager cb = (android.content.ClipboardManager) activity.getSystemService(
+					android.content.Context.CLIPBOARD_SERVICE);
+			cb.setPrimaryClip(android.content.ClipData.newPlainText("babyphone-key", line));
+			Toast.makeText(activity, Tv.w("Kopiert", "Copied"), Toast.LENGTH_SHORT).show();
+		});
+		col.addView(copy, bigButton());
+		Button close = Ui.button(activity, Tv.w("Schließen", "Close"), Ui.GRAY, 22);
+		col.addView(close, bigButton());
+		Dialog d = dialog(col);
+		close.setOnClickListener(v -> d.dismiss());
+		d.show();
+	}
+
 	private boolean send(Tv tv, String payload) {
 		CallService s = CallService.get();
 		if (s == null || !s.sendToTv(tv, "cmd/message", payload)) {
-			Toast.makeText(activity, Tv.w("Keine Verbindung zum Server", "No connection to the server"), Toast.LENGTH_LONG).show();
+			String why = s == null ? null : s.offline();
+			notice(Tv.w("Nachricht nicht gesendet", "Message not sent"),
+					why != null ? why : Tv.w("Keine Verbindung zum Server", "No connection to the server"));
 			return false;
 		}
 		return true;

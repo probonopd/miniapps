@@ -32,6 +32,12 @@ service (its own uid 2970, not root; init creates `/data/minitunnel`) and that u
 Reboot once (init reads new services only at boot), then `minitunnel provision NAME --serial ADDRESS:5555` from the
 PC in the same LAN. The device's log: `logcat -s minitunnel` and `/data/minitunnel/tunnel.log`.
 
+A rooted device whose system partition stays untouched (Magisk, adb as the shell user with `su`, e.g. the HY310
+projectors): `magisk/install.sh SERIAL` installs a Magisk module instead, whose loop runs minitunnel with the same
+uid 2970 (`serve --uid 2970 --gids 2970,3003`) and restarts it when it ends; reboot once, then `minitunnel provision`
+as above (it uses `su` when adb is not root). `self-update` does not work there yet: install a new version with
+`magisk/install.sh` over the home LAN, or push it through a tunnel and reboot.
+
 Off switch on the device: `touch /data/minitunnel/disabled`. Revoking a PC: remove its line from
 `/data/minitunnel/authorized_keys` (a running tunnel of that key closes within a minute).
 
@@ -146,6 +152,20 @@ version too (it also updates the init file and the update script, which `self-up
 
 Not yet tested: a PC in another network than the device (here both were in the same LAN, so the direct path was
 trivial), relay through the broker (`--relay`, not built yet), the projector.
+
+## Used by minicall (babyphone)
+
+minicall carries this program in its APK (`libminitunnel.so`) and runs it to sign and check babyphone requests,
+with the same keys format and signing as the tunnels but under their own purpose (`minicall babyphone v1`), so a
+signature for one never counts for the other:
+
+```
+minitunnel call-key --key FILE                    the device's own key (made at the first call), prints its public half
+minitunnel call-sign --key FILE --to TOPIC        stdin: the offer; stdout: the signed request
+minitunnel call-verify --to TOPIC --trusted KEY   stdin: a signed request; stdout: the offer and its nonce, or exit 1
+```
+
+How to set it up as a user: minicall's README, Babyphone.
 
 ## Things to know
 

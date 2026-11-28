@@ -1,0 +1,17 @@
+--- a/modules/netroam/netroam.c
++++ b/modules/netroam/netroam.c
+@@ -207,8 +207,13 @@
+ 
+ #ifdef ADD_NETLINK
+ 	err = open_netlink(netlink_handler, &d);
++	/* Android 11 and later refuse apps a bound netlink route socket
++	 * (Permission denied). The module then still notices address
++	 * changes by polling every netroam_interval seconds; failing here
++	 * would unload it, and a lost address would keep re's loop busy. */
+ 	if (err)
+-		return err;
++		info("netroam: no netlink (%m), polling every %u s\n", err,
++		     d.interval);
+ #endif
+ 	return cmd_register(baresip_commands(), cmdv, RE_ARRAY_SIZE(cmdv));
+ }

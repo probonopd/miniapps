@@ -111,8 +111,11 @@ for f in $(grep -o -- '-l[^ ]*' "$OUT/build/apm-flags.txt"); do
 done
 APM_LIBS="$APM_LIBS;-lc++"
 
-# Only what a call needs: no sound or camera modules, the app feeds both over pipes.
-MODULES="account;contact;menu;ctrl_tcp;cons;aufile;ausine;fakevideo;g711;opus;vp8;ice;stun;turn;srtp;dtls_srtp;auconv;auresamp;selfview;webrtc_aec"
+# Only what a call needs: no sound or camera modules, the app feeds both over pipes. netroam: baresip listens on every
+# local address, and when one goes away (WLAN Direct's p2p0, an expired IPv6 privacy address) the kernel closes
+# those TCP listeners; re's loop then gets a hangup from them at every turn and the helper burns a whole CPU core.
+# netroam rebuilds the listeners on each address change.
+MODULES="account;contact;menu;ctrl_tcp;cons;aufile;ausine;fakevideo;g711;opus;vp8;ice;stun;turn;srtp;dtls_srtp;auconv;auresamp;selfview;webrtc_aec;netroam"
 cmake -S src/baresip -B "$OUT/build/baresip" "${CMAKE_COMMON[@]}" \
 	-DSTATIC=ON -DMODULES="$MODULES" \
 	-DWEBRTC_AEC_INCLUDE_DIR="$PREFIX/include/webrtc-audio-processing-1;$PREFIX/include" \

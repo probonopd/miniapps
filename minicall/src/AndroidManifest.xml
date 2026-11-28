@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Android 10 and newer let a background app open its call screen only with "display over other apps" (granted
+         by hand or with appops, see README), else through a full-screen notification. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- Only apps signed with the same key (minitv) may start and end calls; declared in both apps, so that the
          order of installation does not matter. -->
@@ -25,7 +29,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name=".CallActivity" android:exported="false"
+        <!-- Its own task (empty affinity): when the call ends, Android returns to whatever was in front before (the
+             launcher, minitv, minicall's main screen), not to minicall's main screen lying under it in one task. -->
+        <activity android:name=".CallActivity" android:exported="false" android:taskAffinity=""
             android:launchMode="singleTask" android:excludeFromRecents="true"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>

@@ -115,8 +115,31 @@ jobs:
           path: miniha/dist
           if-no-files-found: error
 
+  # minitunnel: adb from anywhere; minicall packs it (babyphone requests).
+  minitunnel:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: minitunnel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: minitunnel/go.mod
+          cache-dependency-path: minitunnel/go.sum
+      - run: go vet ./... && test -z "$(gofmt -l .)"
+      - run: go test -timeout 300s ./...
+      - run: make all
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minitunnel
+          path: minitunnel/build/minitunnel*
+
   apks:
-    needs: [minicall-helper, minisshd-native]
+    needs: [minicall-helper, minisshd-native, minitunnel]
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -163,6 +186,8 @@ jobs:
               minisshd/dropbear/out/$a/
             install -m 755 artifacts/minisshd-native-$a/sftp-server minisshd/sftp-server/out/$a/
           done
+          mkdir -p minitunnel/build
+          install -m 755 artifacts/minitunnel/minitunnel* minitunnel/build/
       # Unsigned: the build (Maven jars, apktool, D8, compilers) never sees the key; "release" signs.
       - name: Build
         id: version

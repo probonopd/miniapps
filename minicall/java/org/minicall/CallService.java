@@ -8,6 +8,7 @@ package org.minicall;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -88,6 +89,8 @@ public final class CallService extends Service {
 	private boolean restartPending;
 	private Network network;
 	private Signaling signaling;
+	// This device's key for babyphone requests (it signs them on a phone, checks them on a watched device).
+	private CallKey callKey;
 	// The web call in progress or being set up (its MQTT id), else null.
 	private String webId;
 	// For a call this device made to another device: that device's topic; null when this device answered.
@@ -130,6 +133,17 @@ public final class CallService extends Service {
 		super.onCreate();
 		instance = this;
 		startForeground(1, notification());
+		callKey = new CallKey(this);
+		// Created at the first start, in the background (a program run); shown in the app for the watched device.
+		new Thread(() -> {
+			try {
+				// Public: logged for the watched device's babyphone-key= line (also shown in the app).
+				Log.i(TAG, "babyphone key: " + callKey.publicKey());
+				main.post(this::notifyListener);
+			} catch (java.io.IOException e) {
+				Log.e(TAG, "babyphone key: " + e.getMessage());
+			}
+		}, "babyphone-key").start();
 		setInCall(false);
 		tones = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
 		try {
@@ -201,16 +215,24 @@ public final class CallService extends Service {
 			public void onAvailable(Network n) {
 				main.post(() -> networkChanged(n));
 			}
+
+			@Override
+			public void onLost(Network n) {
+				// The status line says at once that there is no network.
+				main.post(CallService.this::notifyListener);
+			}
 		});
 	}
 
 	private void networkChanged(Network n) {
+		notifyListener();
 		// The first report is the network the helper was just started on.
 		if (network == null || network.equals(n)) {
 			network = n;
 			return;
 		}
 		network = n;
+		if (signaling != null) signaling.networkChanged();
 		Log.i(TAG, "network changed: the call engine starts again");
 		restartPending = true;
 		restartIfIdle();
@@ -226,10 +248,10 @@ public final class CallService extends Service {
 
 	private void startSignaling() {
 		try {
-			signaling = new Signaling(settings, new Signaling.Listener() {
+			signaling = new Signaling(settings, callKey, new Signaling.Listener() {
 				@Override
-				public void onOffer(String id, String name, String from, JSONObject offer) {
-					main.post(() -> webOffer(id, name, from, offer));
+				public void onOffer(String id, String name, String from, JSONObject offer, String babyphoneBy) {
+					main.post(() -> webOffer(id, name, from, offer, babyphoneBy));
 				}
 
 				@Override
@@ -250,6 +272,23 @@ public final class CallService extends Service {
 				@Override
 				public void onTv(Tv tv) {
 					main.post(CallService.this::notifyListener);
+				}
+
+				@Override
+				public void onConnection() {
+					main.post(CallService.this::notifyListener);
+				}
+
+				@Override
+				public void onOfferFailed(String id) {
+					// Nobody can hear of this call: end it now rather than ring for nothing until the timeout.
+					main.post(() -> {
+						if (id.equals(webId) && state == State.CALLING) {
+							failed(Tv.w("Der Server hat den Anruf nicht weitergegeben (zu viele Abonnements?).",
+									"The server did not pass the call on (too many subscriptions?)."));
+							hangup();
+						}
+					});
 				}
 
 				@Override
@@ -276,13 +315,13 @@ public final class CallService extends Service {
 	 * A page or another device calls (a page also after a ring); the offer is answered after ringing, or at once when
 	 * this device asked the page to call. Devices are known by their topic, pages by their name.
 	 */
-	private void webOffer(String id, String name, String from, JSONObject offer) {
+	private void webOffer(String id, String name, String from, JSONObject offer, String babyphoneBy) {
 		// MQTT can deliver a message twice (QoS 1, and a subscription renewed after a reconnect): the copy of the
 		// offer being answered must not be refused as busy.
 		if (id.equals(webId)) return;
 		video.setTargetShape(Signaling.screenOf(offer));
 		if (offer.optBoolean("babyphone")) {
-			babyphoneOffer(id, name, from, offer);
+			babyphoneOffer(id, name, from, offer, babyphoneBy);
 			return;
 		}
 		Settings.Contact c = from != null ? settings.deviceContact(from) : settings.webContact(name);
@@ -314,13 +353,15 @@ public final class CallService extends Service {
 	}
 
 	/**
-	 * Watched as a babyphone: camera and microphone go to a device listed in babyphone=, without a ring, without
-	 * the call screen (what this screen shows stays as it is) and without playing anything of the far end.
+	 * Watched as a babyphone: camera and microphone go to a device listed in babyphone-key=, without a ring, without
+	 * the call screen (what this screen shows stays as it is) and without playing anything of the far end. Only for a
+	 * request that its key signed (Signaling, CallKey): an unsigned one, whatever it claims, is refused.
 	 */
-	private void babyphoneOffer(String id, String name, String from, JSONObject offer) {
+	private void babyphoneOffer(String id, String name, String from, JSONObject offer, String by) {
 		Settings.Contact c = from != null ? settings.deviceContact(from) : null;
-		if (state != State.IDLE || c == null || !settings.babyphoneFrom.contains(c.name)) {
-			Log.i(TAG, "babyphone refused for " + name + (state != State.IDLE ? ": busy" : ": not in babyphone="));
+		if (state != State.IDLE || c == null || by == null || !by.equals(c.name)) {
+			Log.i(TAG, "babyphone refused for " + name + (state != State.IDLE ? ": busy"
+					: by == null ? ": not signed with a babyphone-key= key" : ": signed by another contact"));
 			signaling.refuse(id, state != State.IDLE ? "busy" : "not accepted");
 			return;
 		}
@@ -393,26 +434,53 @@ public final class CallService extends Service {
 		return video;
 	}
 
-	/** A contact's name or one of the contacts' addresses; anything else is refused. */
-	void call(String to) {
-		if (helper == null || to == null) return;
+	/**
+	 * Why calls and messages cannot go out now, for people (no network, the server unreachable), or null when they
+	 * can. Only about MQTT: SIP has its own status (registered()).
+	 */
+	String offline() {
+		if (signaling == null) return null;
+		ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+		if (cm.getActiveNetwork() == null) {
+			return Tv.w("Kein Netz: WLAN und mobile Daten sind aus (Flugmodus?)",
+					"No network: WLAN and mobile data are off (airplane mode?)");
+		}
+		if (signaling.connected()) return null;
+		if (brokerConnecting()) return Tv.w("Verbinde mit dem Server ...", "Connecting to the server ...");
+		return Tv.w("Keine Verbindung zum Server: ", "No connection to the server: ") + signaling.problem();
+	}
+
+	/** The first connection attempt is still under way (no failure yet): a wait, not an error. */
+	boolean brokerConnecting() {
+		return signaling != null && !signaling.connected() && signaling.problem().isEmpty();
+	}
+
+	/** A contact's name or one of the contacts' addresses; anything else is refused. Null, or why it was refused. */
+	String call(String to) {
+		if (helper == null || to == null) return Tv.w("Die Anruf-Technik startet noch", "The call engine is still starting");
 		if (state != State.IDLE) {
 			Log.i(TAG, "call refused: busy");
-			return;
+			return Tv.w("Es läuft schon ein Anruf", "A call is already running");
 		}
 		Settings.Contact c = settings.contactNamed(to);
 		if (c == null) c = settings.contactFor(to);
 		if (c == null) {
 			Log.w(TAG, "call refused: " + to + " is not a contact");
-			return;
+			return Tv.w(to + " ist kein Kontakt", to + " is not a contact");
+		}
+		if ((c.uri.startsWith("web:") || c.uri.startsWith("mqtt:")) && signaling == null) {
+			Log.w(TAG, "call refused: " + c.name + " needs MQTT, which is not set up");
+			return Tv.w("MQTT ist nicht eingerichtet (minicall.conf)", "MQTT is not set up (minicall.conf)");
+		}
+		// Without the broker the other side would never hear of the call: say so now instead of ringing in vain.
+		String off = c.uri.startsWith("web:") || c.uri.startsWith("mqtt:") ? offline() : null;
+		if (off != null) {
+			Log.w(TAG, "call to " + c.name + " refused: " + off);
+			return off;
 		}
 		peer = c.name;
 		// A device sends its screen shape with its answer; until then (and for SIP and web pages) the own shape.
 		video.setTargetShape(null);
-		if ((c.uri.startsWith("web:") || c.uri.startsWith("mqtt:")) && signaling == null) {
-			Log.w(TAG, "call refused: " + c.name + " needs MQTT, which is not set up");
-			return;
-		}
 		if (c.uri.startsWith("web:")) {
 			set(State.CALLING, "calling");
 			setInCall(true);
@@ -431,6 +499,7 @@ public final class CallService extends Service {
 		}
 		main.postDelayed(noAnswer, c.uri.startsWith("mqtt:") ? DEVICE_NO_ANSWER_MS : NO_ANSWER_MS);
 		showCallScreen();
+		return null;
 	}
 
 	/** Answered (by us or the other side): from now on CONNECT_MS for the media to get through. */
@@ -454,6 +523,16 @@ public final class CallService extends Service {
 			webPeerTopic = null;
 		}
 		boolean busy = why.toLowerCase(java.util.Locale.ROOT).contains("busy") || why.startsWith("486");
+		if (Signaling.BABYPHONE_NOT_ALLOWED.equals(why)) {
+			failed(Tv.w(peer + " lässt dieses Telefon nicht als Babyphone zu. Dort fehlt in minicall.conf die Zeile "
+					+ "babyphone-key= für dieses Telefon (hier: Babyphone einrichten).",
+					peer + " does not allow this phone as a babyphone. Its minicall.conf lacks the babyphone-key= line "
+							+ "for this phone (here: Set up babyphone)."));
+		} else if (busy) {
+			failed(Tv.w(peer + " ist gerade besetzt.", peer + " is busy right now."));
+		} else {
+			failed(Tv.w(peer + " hat nicht angenommen: ", peer + " did not accept: ") + why);
+		}
 		status = busy ? "busy" : "not accepted";
 		notifyListener();
 		tones.stopTone();
@@ -462,17 +541,23 @@ public final class CallService extends Service {
 	}
 
 	/** The watching side: the device's camera and microphone only, nothing of this phone goes out. */
-	void babyphone(String to) {
+	String babyphone(String to) {
 		Settings.Contact c = settings.contactNamed(to);
 		if (c == null || !c.uri.startsWith("mqtt:")) {
 			Log.w(TAG, "babyphone: " + to + " is not a device contact");
-			return;
+			return Tv.w(to + " ist kein Gerät", to + " is not a device");
 		}
 		babyphone = true;
 		audio.micSilent = true;
 		video.cameraOff = true;
-		call(to);
+		String why = call(to);
 		if (state == State.IDLE) endBabyphone();
+		return why;
+	}
+
+	/** This device's public key for babyphone-key= lines on the devices it watches; null until it is ready. */
+	String babyphoneKey() {
+		return callKey.knownPublicKey();
 	}
 
 	boolean babyphone() {
@@ -498,9 +583,25 @@ public final class CallService extends Service {
 	private final Runnable noAnswer = () -> {
 		if (state == State.CALLING) {
 			Log.i(TAG, peer + " did not answer");
+			failed(Tv.w(peer + " antwortet nicht: aus, ohne Netz, oder minicall läuft dort nicht.",
+					peer + " does not answer: off, without network, or minicall does not run there."));
 			hangup();
 		}
 	};
+
+	// Why the last call or babyphone did not come about, for the main screen to show once (failure()).
+	private String failure;
+
+	private void failed(String why) {
+		failure = why;
+	}
+
+	/** Why the last call failed, once: the main screen shows it after the call screen has closed. */
+	String failure() {
+		String f = failure;
+		failure = null;
+		return f;
+	}
 
 	/** One object, so that a new call can cancel it: a method reference would be a new one each time. */
 	private final Runnable endAfterBusy = this::ended;
@@ -628,6 +729,9 @@ public final class CallService extends Service {
 	}
 
 	private void set(State s, String st) {
+		if (s == State.IDLE) {
+			((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(CALL_SCREEN_NOTIFICATION);
+		}
 		// A babyphone leaves the display as it is: nothing on the watched device may change.
 		if (state == State.IDLE && s != State.IDLE && !babyphone) lightScreenForCall();
 		state = s;
@@ -656,20 +760,41 @@ public final class CallService extends Service {
 		}
 	}
 
-	/** Sends a command to a TV; false when there is no MQTT connection to send it with. */
+	/** Sends a command to a TV; false when there is no MQTT connection to send it with (offline() says why). */
 	boolean sendToTv(Tv tv, String command, String payload) {
-		if (signaling == null) return false;
-		signaling.sendToTv(tv, command, payload);
-		return true;
+		return signaling != null && signaling.sendToTv(tv, command, payload);
 	}
 
 	private void notifyListener() {
 		if (listener != null) listener.onStateChanged();
 	}
 
-	private void showCallScreen() {
-		startActivity(new Intent(this, CallActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+	/** The call screen (with the hang-up button) to the front; also MainActivity's, see there. */
+	void showCallScreen() {
+		Intent screen = new Intent(this, CallActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		// Android 10 and newer silently drop an activity start from the background (a call coming in while the
+		// launcher or another app is in front): the call ran without a picture. With "display over other apps" it
+		// is allowed; without, a full-screen notification opens the screen on a locked or dark phone and shows
+		// as a banner to touch otherwise.
+		if (Build.VERSION.SDK_INT >= 29 && !android.provider.Settings.canDrawOverlays(this)) {
+			Log.w(TAG, "call screen through a notification: grant \"display over other apps\" to open it directly "
+					+ "(adb shell appops set org.minicall SYSTEM_ALERT_WINDOW allow)");
+			NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+			nm.createNotificationChannel(new NotificationChannel("ringing", Tv.w("Anrufe", "Calls"),
+					NotificationManager.IMPORTANCE_HIGH));
+			PendingIntent pi = PendingIntent.getActivity(this, 0, screen,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+			nm.notify(CALL_SCREEN_NOTIFICATION, new Notification.Builder(this, "ringing")
+					.setSmallIcon(android.R.drawable.sym_call_incoming).setContentTitle(peer)
+					.setContentText(Tv.w("Anruf - zum Öffnen berühren", "Call - touch to open"))
+					.setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(pi, true).setContentIntent(pi)
+					.setOngoing(true).build());
+			return;
+		}
+		startActivity(screen);
 	}
+
+	private static final int CALL_SCREEN_NOTIFICATION = 2;
 
 	/**
 	 * For the time of a call: the in-call flag for the wake word service, and on a phone call mode with the
@@ -869,9 +994,12 @@ public final class CallService extends Service {
 			double fixed = !Double.isNaN(settings.micGainDb) ? settings.micGainDb : settings.callAudio ? 0 : 15;
 			b.append("webrtc_fixed_gain_db ").append((int) fixed).append('\n');
 		}
-		for (String m : new String[] {"account", "contact", "menu", "ctrl_stdio"}) {
+		// netroam: see helper/build.sh (a lost address otherwise keeps the helper at 100% of a core). Where Android
+		// refuses it netlink (phones from Android 11 on) it only polls, so not every 60 s but every 10 s.
+		for (String m : new String[] {"account", "contact", "menu", "netroam", "ctrl_stdio"}) {
 			b.append("module_app ").append(m).append(".so\n");
 		}
+		b.append("netroam_interval 10\n");
 		return b.toString();
 	}
 

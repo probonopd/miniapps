@@ -43,6 +43,26 @@ final class Ui {
 		return b;
 	}
 
+	/** A section heading: small, bright, spaced from what is above. */
+	static TextView heading(Context c, String text) {
+		TextView t = text(c, text, 16, DIM);
+		t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+		t.setLetterSpacing(0.08f);
+		t.setPadding(dp(c, 8), dp(c, 20), dp(c, 8), dp(c, 4));
+		return t;
+	}
+
+	/** A card to touch: a large symbol above the name. */
+	static Button card(Context c, String symbol, String name, int color) {
+		android.text.SpannableStringBuilder t = new android.text.SpannableStringBuilder(symbol);
+		t.setSpan(new android.text.style.RelativeSizeSpan(1.6f), 0, t.length(), 0);
+		t.append("\n").append(name);
+		Button b = button(c, "", color, 22);
+		b.setText(t);
+		b.setLineSpacing(dp(c, 4), 1f);
+		return b;
+	}
+
 	static TextView text(Context c, String text, float sp, int color) {
 		TextView t = new TextView(c);
 		t.setText(text);

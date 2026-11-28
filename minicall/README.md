@@ -22,7 +22,9 @@ RxJava (Apache-2.0), and this code (MIT).
 ## Setting up
 
 1. Build (below) or take `minicall.apk`, then `adb install -r -g minicall.apk` (`-g` grants camera, microphone and
-   storage).
+   storage). On Android 10 and newer also `adb shell appops set org.minicall SYSTEM_ALERT_WINDOW allow`
+   ("display over other apps"): only then does a call coming in open its screen over the launcher or another app.
+   Without it, a phone shows the call as a notification to touch; a TV box shows nothing, the call runs unseen.
 2. Write the settings: `minicall.conf.example` explains every line. Copy them to `/sdcard/minicall.conf` and start
    the app; it moves the file into its private storage.
 3. On the Echo Show: run `scripts/install-amazon-block.sh` of the echo-show-2gen repository, so that the firewall
@@ -76,7 +78,10 @@ The device can also call the PC: touch its button on the device, or `<minitv top
 For every TV the app shows one wide button above the contacts. A device contact needs nothing more: its minicall
 lives one level below its minitv (`contact=Echo=mqtt:tv/wohnzimmer/call`, minitv on `tv/wohnzimmer`), so the app
 listens there and adds the TV, under the contact's name, as soon as minitv answers. Other TVs get a line
-`tv=NAME=TOPIC` (the `topic=` of the TV's minitv `mqtt.conf`, the same broker as the `mqtt-` settings). The button shows its name, a dot (green: on), and in one line what it is
+`tv=NAME=TOPIC` (the `topic=` of the TV's minitv `mqtt.conf`, the same broker as the `mqtt-` settings). Each TV
+takes one MQTT subscription, a running call one more, the device itself two: brokers limit these per client (EMQX
+Serverless to 10, and it refuses the 11th; the log then says "the broker refused to subscribe"), so with that
+broker a device can follow up to 7 TVs and device contacts together. The button shows its name, a dot (green: on), and in one line what it is
 doing ("Läuft: ZDF", "An, aber kein Programm", "Zeigt eine Nachricht", "Aus oder nicht erreichbar"). Touching it
 opens the TV's dialog:
 
@@ -110,7 +115,7 @@ deletes it from the card, because it holds passwords.
 
 | What | Where | Contains |
 |---|---|---|
-| each device's `minicall.conf` | **your own copy on the PC**: the device keeps only the one inside the app | the broker login (`mqtt-user`, `mqtt-password`), the SIP account (`sip-password`), the contacts, `babyphone=` |
+| each device's `minicall.conf` | **your own copy on the PC**: the device keeps only the one inside the app | the broker login (`mqtt-user`, `mqtt-password`), the SIP account (`sip-password`), the contacts, the `babyphone-key=` lines |
 | the web page links (`call.html#...`) you gave out | your notes | the page's broker login for each person |
 
 Keep these copies encrypted (a password manager, an encrypted stick). There is no way to read the file back from
@@ -131,10 +136,10 @@ only into a file you protect.
 ### A lost or stolen phone (or device)
 
 Its `minicall.conf` contains the broker login, and minicall's call setup is not signed: with that login,
-anyone can call your devices as if they were one of their contacts, and start the babyphone of a device that
-lists that contact in `babyphone=`. So:
+anyone can call your devices as if they were one of their contacts (the babyphone needs the phone's own key
+as well, see Babyphone). So:
 
-1. On every other device, remove the lost device's contact line (and its name from `babyphone=`).
+1. On every other device, remove the lost device's contact line and its `babyphone-key=` line.
 2. Change the broker password, and write the new one into the `minicall.conf` (and minitv's `mqtt.conf`) of every
    device that keeps using it. Better still, give each device its own broker user (most brokers allow several):
    then only the lost device's user is deleted, and the others stay as they are.
@@ -197,9 +202,36 @@ minicall.apk (Java)
 A phone's start screen has a blue "Babyphone" button for each device contact. It shows that device's camera
 and plays its microphone, one way: the phone opens neither camera nor microphone (it sends silence). The
 watched device answers by itself, without a ring, without the call screen and without playing anything, so
-what its screen shows stays as it is. Only device contacts listed in its `babyphone=` may do this; with the
-setting empty (the default) every babyphone request is refused. While it runs, the Echo's wake word pauses,
-as in any call.
+what its screen shows stays as it is. While it runs, the Echo's wake word pauses, as in any call.
+
+Because it switches camera and microphone on unnoticed, a babyphone is started only for a phone whose key the
+watched device knows. The broker login alone (it is on every device) does not do it.
+
+**Setting it up (once per phone and watched device):**
+
+1. Install minicall on the phone and open it. At the bottom of its start screen it shows a line like
+   ```
+   babyphone-key=Moto SGk88OjnrJd902wCtIODv3U/PQtngvaUGGWPmZ1QXlA=
+   ```
+   (long press to select and copy it). The key is made by the app at its first start and never leaves the
+   phone; the line shows only its public half, which is no secret.
+2. In the watched device's `minicall.conf`, put that line, with the name the watched device uses for the phone
+   in its contact line (`contact=Moto=mqtt:...`), and copy the file to the device again as usual.
+3. Press "Babyphone" on the phone: the picture comes after a few seconds.
+
+Without such a line (the default) every babyphone request is refused. Several phones: one line each. The older
+`babyphone=NAME` setting is no longer accepted (the app says so): replace it with the line from step 1.
+
+**What the watched device checks:** the phone signs its request (with the same signing as minitunnel, by the
+`minitunnel` program inside the app, under its own purpose so that it never counts as anything else). The
+signature covers the whole request, including the fingerprint of the phone's encryption key: the picture can
+only be received by that phone, not by someone who answers in its place. The watched device accepts a request
+only if the key of that contact signed it, it is for this very device, at most a minute old and not seen before.
+Its log says why it refused one: `not signed with a babyphone-key= key`, `did not check out`, `replay`.
+
+**A new phone, or a lost one:** a new phone has a new key: replace the line on the watched device (step 1 and
+2). For a lost phone, delete its line: from then on its key starts nothing. Normal calls are not signed (yet);
+see "A lost or stolen phone" for those.
 
 ### When a call does not come about
 

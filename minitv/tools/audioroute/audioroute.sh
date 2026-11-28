@@ -8,6 +8,8 @@ DIR=${0%/*}
 apply() {
   CLASSPATH=$DIR/audioroute.dex app_process /system/bin AudioRoute apply >/dev/null 2>&1 ||
     log -t audioroute "apply failed (exit $?)"
+  # A USB speaker starts at its own hardware volume, often low, and Android never raises it.
+  $DIR/usbvolume >/dev/null || log -t audioroute "usbvolume failed (exit $?)"
 }
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 last=""

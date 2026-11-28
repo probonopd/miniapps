@@ -25,6 +25,11 @@ for arch in ${ARCHS:-armv7 arm64}; do
 	abi=$(apk_abi "$arch")
 	mkdir -p "$b/native/lib/$abi"
 	cp "$helper" "$b/native/lib/$abi/libbaresip.so"
+	# minitunnel signs and checks babyphone requests (see README, Babyphone); a static Go program, built here
+	# when it is not there yet (CI builds it in its own job).
+	tunnel=$here/../minitunnel/build/minitunnel-$arch
+	[ -x "$tunnel" ] || make -C "$here/../minitunnel" "build/minitunnel-$arch"
+	cp "$tunnel" "$b/native/lib/$abi/libminitunnel.so"
 done
 
 # MQTT for calls from the web page

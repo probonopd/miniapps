@@ -76,7 +76,7 @@ public final class CallActivity extends Activity implements CallService.Listener
 		root.addView(status, tp);
 
 		Button hangup = new Button(this);
-		hangup.setText("Hang up");
+		hangup.setText(Tv.w("Auflegen", "Hang up"));
 		hangup.setAllCaps(false);
 		hangup.setTextColor(Color.WHITE);
 		hangup.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);

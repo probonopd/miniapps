@@ -35,8 +35,15 @@ const (
 	KindRefuse  = "refuse"  // device to PC: a trusted key, but not now (busy, switched off), with a reason
 )
 
-// Prefixed to the body before signing: a signature made for anything else is never valid here.
-var domain = []byte("minitunnel signal v1\n")
+// ReasonBusy is the refusal while another tunnel is open; the PC may ask again shortly.
+const ReasonBusy = "another tunnel is open"
+
+// Prefixed to the body before signing: a signature made for anything else is never valid here. Each use has its
+// own (minitunnel's tunnels, minicall's babyphone requests), so that a signature for one is never valid for the other.
+var (
+	domain     = []byte("minitunnel signal v1\n")
+	CallDomain = []byte("minicall babyphone v1\n")
+)
 
 // Body is what is signed. Every field is covered by the signature.
 type Body struct {
@@ -48,10 +55,12 @@ type Body struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	// The nonce of the request this answers (answer, refuse).
-	Re     string `json:"re,omitempty"`
-	SDP    string `json:"sdp,omitempty"`
-	Relay  bool   `json:"relay,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Re  string `json:"re,omitempty"`
+	SDP string `json:"sdp,omitempty"`
+	// What minicall signs: its whole offer, as JSON text.
+	Payload string `json:"payload,omitempty"`
+	Relay   bool   `json:"relay,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 type envelope struct {
@@ -70,6 +79,11 @@ func NewID() string {
 
 // Seal fills in version, time, nonce and sender, and signs. The result is what goes on MQTT.
 func Seal(priv ed25519.PrivateKey, b Body, now time.Time) ([]byte, Body, error) {
+	return SealFor(domain, priv, b, now)
+}
+
+// SealFor is Seal for another use (CallDomain).
+func SealFor(dom []byte, priv ed25519.PrivateKey, b Body, now time.Time) ([]byte, Body, error) {
 	b.V = Version
 	b.Time = now.Unix()
 	b.Nonce = NewID()
@@ -78,7 +92,7 @@ func Seal(priv ed25519.PrivateKey, b Body, now time.Time) ([]byte, Body, error) 
 	if err != nil {
 		return nil, b, err
 	}
-	out, err := json.Marshal(envelope{Body: body, Sig: ed25519.Sign(priv, append(append([]byte{}, domain...), body...))})
+	out, err := json.Marshal(envelope{Body: body, Sig: ed25519.Sign(priv, append(append([]byte{}, dom...), body...))})
 	return out, b, err
 }
 
@@ -88,7 +102,7 @@ var (
 	ErrVersion   = errors.New("other version")
 	ErrUntrusted = errors.New("sender not trusted")
 	ErrSignature = errors.New("bad signature")
-	ErrRecipient = errors.New("addressed to another key")
+	ErrRecipient = errors.New("addressed to another recipient")
 	ErrStale     = errors.New("too old or from the future")
 	ErrReplay    = errors.New("seen before")
 )
@@ -96,6 +110,12 @@ var (
 // Open checks a message and returns its body and its sender's key. trusted decides which senders are accepted; the
 // signature is checked before any field of the body is used for anything else.
 func Open(data []byte, me ed25519.PublicKey, trusted func(ed25519.PublicKey) bool, guard *ReplayGuard,
+	now time.Time) (Body, ed25519.PublicKey, error) {
+	return OpenFor(domain, data, keys.Encode(me), trusted, guard, now)
+}
+
+// OpenFor is Open for another use: dom as given to SealFor, to the recipient's name (minicall: its MQTT topic).
+func OpenFor(dom []byte, data []byte, to string, trusted func(ed25519.PublicKey) bool, guard *ReplayGuard,
 	now time.Time) (Body, ed25519.PublicKey, error) {
 	var e envelope
 	var b Body
@@ -115,10 +135,10 @@ func Open(data []byte, me ed25519.PublicKey, trusted func(ed25519.PublicKey) boo
 	if !trusted(from) {
 		return b, nil, ErrUntrusted
 	}
-	if !ed25519.Verify(from, append(append([]byte{}, domain...), e.Body...), e.Sig) {
+	if !ed25519.Verify(from, append(append([]byte{}, dom...), e.Body...), e.Sig) {
 		return b, nil, ErrSignature
 	}
-	if b.To != keys.Encode(me) {
+	if b.To != to {
 		return b, nil, ErrRecipient
 	}
 	if d := now.Sub(time.Unix(b.Time, 0)); d > MaxSkew || d < -MaxSkew {

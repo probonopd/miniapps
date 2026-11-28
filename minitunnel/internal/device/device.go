@@ -226,7 +226,7 @@ func (s *Service) request(payload []byte) {
 		}
 	})
 	if !ok {
-		s.refuse(b, from, "another tunnel is open")
+		s.refuse(b, from, signal.ReasonBusy)
 		return
 	}
 	go func() {

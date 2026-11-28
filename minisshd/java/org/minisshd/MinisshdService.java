@@ -16,6 +16,7 @@ import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.util.Log;
 import java.io.File;
 import java.io.InputStream;
@@ -126,6 +127,13 @@ public final class MinisshdService extends Service {
 		}
 	}
 
+	// The name the user gave the device (Settings, "Device name"), not the model: several devices of one model are
+	// told apart on the LAN. Android sets device_name to the model until the user changes it.
+	private String deviceName() {
+		String name = Settings.Global.getString(getContentResolver(), "device_name");
+		return name == null || name.isEmpty() ? Build.MODEL : name;
+	}
+
 	// mDNS multicast is commonly suppressed on WiFi to save power; NsdManager advertises
 	// nothing without a multicast lock held while the service wants to be discoverable.
 	private void announceZeroconf() {
@@ -137,7 +145,7 @@ public final class MinisshdService extends Service {
 		nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
 		for (int i = 0; i < SERVICE_TYPES.length; i++) {
 			NsdServiceInfo info = new NsdServiceInfo();
-			info.setServiceName(Build.MODEL);
+			info.setServiceName(deviceName());
 			info.setServiceType(SERVICE_TYPES[i]);
 			info.setPort(PORT);
 			NsdManager.RegistrationListener listener = new NsdManager.RegistrationListener() {

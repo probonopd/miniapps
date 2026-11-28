@@ -16,3 +16,7 @@ java -cp "$lib"/r8-*.jar com.android.tools.r8.D8 --release --min-api 21 --lib "$
 	--output "$work/dex" "$work/audioroute.jar"
 cp "$work/dex/classes.dex" "$out/audioroute.dex"
 ls -l "$out/audioroute.dex"
+# usbvolume: static, for the projector's 32-bit ARM userspace (its struct layouts are built in).
+(cd "$here/usbvolume" && GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+	go build -trimpath -ldflags=-s -o "$out/usbvolume" .)
+ls -l "$out/usbvolume"

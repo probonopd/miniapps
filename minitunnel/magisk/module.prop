@@ -1,0 +1,6 @@
+id=minitunnel
+name=minitunnel
+version=1
+versionCode=1
+author=miniapps
+description=adb from anywhere through a direct encrypted connection (see minitunnel/DESIGN.md of miniapps)

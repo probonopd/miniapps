@@ -167,3 +167,28 @@ func TestRefusesASessionThatCouldSteerTopics(t *testing.T) {
 		}
 	}
 }
+
+func TestASignatureForMinicallIsNotATunnelRequestAndBackwards(t *testing.T) {
+	owner, device := key(t), key(t)
+	trusted := AnyOf([]ed25519.PublicKey{pub(owner)})
+	call, _, _ := SealFor(CallDomain, owner, Body{Kind: KindRequest, Session: NewID(), To: keys.Encode(pub(device))}, now)
+	if _, _, err := Open(call, pub(device), trusted, &ReplayGuard{}, now); !errors.Is(err, ErrSignature) {
+		t.Fatalf("a minicall signature opened a tunnel request: %v", err)
+	}
+	tunnel := request(t, owner, device, now)
+	if _, _, err := OpenFor(CallDomain, tunnel, keys.Encode(pub(device)), trusted, &ReplayGuard{}, now); !errors.Is(err, ErrSignature) {
+		t.Fatalf("a tunnel signature passed as a minicall request: %v", err)
+	}
+}
+
+func TestACallRequestIsBoundToItsRecipientTopic(t *testing.T) {
+	phone := key(t)
+	trusted := AnyOf([]ed25519.PublicKey{pub(phone)})
+	msg, _, _ := SealFor(CallDomain, phone, Body{Kind: "babyphone", Session: NewID(), To: "tv/a/call", Payload: "{}"}, now)
+	if _, _, err := OpenFor(CallDomain, msg, "tv/b/call", trusted, &ReplayGuard{}, now); !errors.Is(err, ErrRecipient) {
+		t.Fatalf("a request for one device was accepted by another: %v", err)
+	}
+	if b, _, err := OpenFor(CallDomain, msg, "tv/a/call", trusted, &ReplayGuard{}, now); err != nil || b.Payload != "{}" {
+		t.Fatalf("%v %+v", err, b)
+	}
+}

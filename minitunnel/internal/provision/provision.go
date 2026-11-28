@@ -30,15 +30,31 @@ const (
 	ServiceUID = 2970
 	Binary     = "/system/bin/minitunnel"
 	minitvConf = "/data/data/org.minitv/files/mqtt.conf"
+	// A device whose system is not ours to change (Android TV projectors) gets the service from a Magisk module
+	// instead of init: its own copy of the binary, run by the module's loop (see magisk/ of minitunnel).
+	ModuleDir = "/data/adb/modules/minitunnel"
 )
 
 // DefaultSTUN are the STUN servers when none are given (minicall uses the first one too).
 var DefaultSTUN = []string{"stun.l.google.com:19302", "stun.cloudflare.com:3478"}
 
-type adb string
+// adb runs commands on the device as root: through adb directly where adbd runs as root, through Magisk's su where
+// adbd is the shell user.
+type adb struct {
+	serial string
+	su     bool
+}
+
+// asRoot is how script runs as root on this device.
+func (a adb) asRoot(script string) string {
+	if !a.su {
+		return script
+	}
+	return "su -c '" + strings.ReplaceAll(script, "'", `'\''`) + "'"
+}
 
 func (a adb) run(stdin []byte, args ...string) ([]byte, error) {
-	cmd := exec.Command("adb", append([]string{"-s", string(a)}, args...)...)
+	cmd := exec.Command("adb", append([]string{"-s", a.serial}, args...)...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -54,7 +70,7 @@ func (a adb) run(stdin []byte, args ...string) ([]byte, error) {
 // sh runs a command in the device's shell; exit codes come back through the "ok" marker, which adb shell of
 // Android 7 does not pass on.
 func (a adb) sh(script string) (string, error) {
-	out, err := a.run(nil, "shell", script+" && echo __ok__")
+	out, err := a.run(nil, "shell", a.asRoot(script+" && echo __ok__"))
 	s := strings.ReplaceAll(string(out), "\r", "")
 	if err != nil {
 		return s, err
@@ -69,7 +85,7 @@ func (a adb) sh(script string) (string, error) {
 // stays root's, readable by the service (mode 0644) only because the service's directory (0700, the service's
 // own uid) lets nobody else in: the service can read its config and authorized_keys but never change them.
 func (a adb) write(path string, data []byte) error {
-	if _, err := a.run(data, "shell", "cat > "+path+".new"); err != nil {
+	if _, err := a.run(data, "shell", a.asRoot("cat > "+path+".new")); err != nil {
 		return err
 	}
 	_, err := a.sh(fmt.Sprintf("chown root:root %s.new && chmod 644 %s.new && mv %s.new %s", path, path, path, path))
@@ -109,12 +125,19 @@ func Provision(name, serial string, owner ed25519.PublicKey, comment string, stu
 	if err := CheckLocal(serial); err != nil {
 		return d, err
 	}
-	a := adb(serial)
+	a := adb{serial: serial}
 	if id, err := a.sh("id -u"); err != nil || id != "0" {
-		return d, fmt.Errorf("%s: needs a root adb shell (got uid %q, %v)", serial, id, err)
+		a.su = true
+		if id, err := a.sh("id -u"); err != nil || id != "0" {
+			return d, fmt.Errorf("%s: needs a root adb shell or Magisk's su for the shell (got uid %q, %v)", serial, id, err)
+		}
 	}
-	if _, err := a.sh("[ -x " + Binary + " ] && [ -f /system/etc/init/minitunnel.rc ]"); err != nil {
-		return d, fmt.Errorf("%s: the service is not installed yet (install-minitunnel.sh of the device)", serial)
+	// init's service, or the Magisk module's loop, which restarts the process when it ends.
+	restart := "stop minitunnel; start minitunnel"
+	if _, err := a.sh("[ -x " + ModuleDir + "/minitunnel ] && [ ! -f " + ModuleDir + "/disable ]"); err == nil {
+		restart = "kill $(pidof minitunnel)"
+	} else if _, err := a.sh("[ -x " + Binary + " ] && [ -f /system/etc/init/minitunnel.rc ]"); err != nil {
+		return d, fmt.Errorf("%s: the service is not installed yet (install-minitunnel.sh of the device, or minitunnel's magisk/install.sh)", serial)
 	}
 	conf, err := a.read(minitvConf)
 	if err != nil || conf == "" {
@@ -157,7 +180,7 @@ func Provision(name, serial string, owner ed25519.PublicKey, comment string, stu
 	if err := a.write(Dir+"/"+device.AuthorizedFile, []byte(text)); err != nil {
 		return d, err
 	}
-	if _, err := a.sh("rm -f " + Dir + "/" + device.DisabledFile + " && stop minitunnel; start minitunnel"); err != nil {
+	if _, err := a.sh("rm -f " + Dir + "/" + device.DisabledFile + " && " + restart); err != nil {
 		return d, err
 	}
 	var pub string
