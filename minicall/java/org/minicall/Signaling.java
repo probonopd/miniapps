@@ -56,6 +56,9 @@ final class Signaling {
 		/** On an MQTT thread: the connection to the broker came or went (see connected(), problem()). */
 		void onConnection();
 
+		/** On an MQTT thread: the far end of call id asks this device to zoom its own camera (see setRemoteZoom). */
+		void onRemoteZoom(String id, float zoom, float panX, float panY);
+
 		/** On an MQTT thread: an offer of offerTo could not be sent (logged with the reason). */
 		void onOfferFailed(String id);
 	}
@@ -177,6 +180,8 @@ final class Signaling {
 		// A clean session: the broker forgets the subscriptions with every reconnect.
 		subscribe(s.mqttTopic + "/offer");
 		subscribe(s.mqttTopic + "/bye/+");
+		// The far end of a call can zoom this device's camera (onto a person in the room): one subscription for all calls.
+		subscribe(s.mqttTopic + "/zoom/+");
 		// The TVs: how they are (retained, so it comes at once) and the answers to commands.
 		for (Tv tv : s.tvs) {
 			// One filter for all of a TV's topics: brokers limit the subscriptions of a client (EMQX Serverless to
@@ -229,6 +234,14 @@ final class Signaling {
 						new JSONObject(new String(p.getPayloadAsBytes(), StandardCharsets.UTF_8)));
 			} catch (JSONException e) {
 				Log.w(TAG, "mqtt: bad answer: " + e.getMessage());
+			}
+		} else if (t.contains("/zoom/")) {
+			try {
+				JSONObject o = new JSONObject(new String(p.getPayloadAsBytes(), StandardCharsets.UTF_8));
+				listener.onRemoteZoom(t.substring(t.lastIndexOf('/') + 1),
+					(float) o.optDouble("zoom", 1), (float) o.optDouble("panX", 0), (float) o.optDouble("panY", 0));
+			} catch (JSONException e) {
+				Log.w(TAG, "mqtt: bad zoom: " + e.getMessage());
 			}
 		} else if (t.contains("/bye/")) {
 			listener.onBye(t.substring(t.lastIndexOf('/') + 1));
@@ -330,6 +343,20 @@ final class Signaling {
 		if (!connected) return;
 		client.publishWith().topic(topic + "/bye/" + id).payload("{}".getBytes(StandardCharsets.UTF_8))
 				.qos(MqttQos.AT_LEAST_ONCE).send();
+	}
+
+	/** Asks the device at topic to zoom its camera for call id (the picture this device receives from it). */
+	void sendZoom(String topic, String id, float zoom, float panX, float panY) {
+		if (!connected) {
+			return;
+		}
+		try {
+			JSONObject o = new JSONObject().put("zoom", zoom).put("panX", panX).put("panY", panY);
+			client.publishWith().topic(topic + "/zoom/" + id).payload(o.toString().getBytes(StandardCharsets.UTF_8))
+				.qos(MqttQos.AT_MOST_ONCE).send();
+		} catch (JSONException e) {
+			Log.w(TAG, "mqtt: zoom not sent: " + e.getMessage());
+		}
 	}
 
 	/** Calls the device at topic: its answer and its hangup come back to the listener under this id. */

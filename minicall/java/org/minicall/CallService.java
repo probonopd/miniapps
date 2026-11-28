@@ -95,6 +95,10 @@ public final class CallService extends Service {
 	private String webId;
 	// For a call this device made to another device: that device's topic; null when this device answered.
 	private String webPeerTopic;
+	// The far end whose camera this device may zoom (the picture it sees); its topic plus the throttled zoom to send.
+	private String remoteCameraTopic;
+	private float sendZoom = 1f, sendPanX, sendPanY;
+	private boolean zoomPending, zoomScheduled;
 
 	/** Starts the service from anywhere: Android 8 and newer only allow that as a foreground service. */
 	static void start(Context ctx, Intent intent) {
@@ -281,6 +285,17 @@ public final class CallService extends Service {
 				}
 
 				@Override
+				public void onRemoteZoom(String id, float z, float px, float py) {
+					// The far end asks to zoom THIS device's camera (what it receives); only for the running call.
+					main.post(() -> {
+						if (id.equals(webId) && video != null) {
+							Log.i(TAG, "remote zoom " + z + " pan " + px + "," + py);
+							video.setZoom(z, px, py);
+						}
+					});
+				}
+
+				@Override
 				public void onOfferFailed(String id) {
 					// Nobody can hear of this call: end it now rather than ring for nothing until the timeout.
 					main.post(() -> {
@@ -335,6 +350,7 @@ public final class CallService extends Service {
 		}
 		webId = id;
 		peer = c != null ? c.name : name;
+		remoteCameraTopic = from;
 		if (wanted) {
 			command("webrtc_answer", offer);
 			connecting();
@@ -444,6 +460,35 @@ public final class CallService extends Service {
 		if (video != null) video.setZoom(z, px, py);
 	}
 
+	/**
+	 * Zooms the FAR end's camera (the picture this device sees), e.g. a pinch on the call screen onto a person in
+	 * the room. Sent to that device over MQTT and throttled to stay well under the broker's ten publishes a second.
+	 */
+	void setRemoteZoom(float z, float px, float py) {
+		if (signaling == null || remoteCameraTopic == null || webId == null) return;
+		sendZoom = z;
+		sendPanX = px;
+		sendPanY = py;
+		zoomPending = true;
+		if (!zoomScheduled) {
+			zoomScheduled = true;
+			main.post(flushZoom);
+		}
+	}
+
+	private final Runnable flushZoom = new Runnable() {
+		@Override
+		public void run() {
+			if (!zoomPending || signaling == null || remoteCameraTopic == null || webId == null) {
+				zoomScheduled = false;
+				return;
+			}
+			zoomPending = false;
+			signaling.sendZoom(remoteCameraTopic, webId, sendZoom, sendPanX, sendPanY);
+			main.postDelayed(this, 150);
+		}
+	};
+
 	float zoom() {
 		return video != null ? video.zoom() : 1f;
 	}
@@ -504,6 +549,7 @@ public final class CallService extends Service {
 			// The offer goes out once the helper has gathered its candidates (event OFFER).
 			webId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 			webPeerTopic = c.uri.substring(5);
+			remoteCameraTopic = webPeerTopic;
 			set(State.CALLING, "calling");
 			setInCall(true);
 			command("webrtc_offer", null);
@@ -729,6 +775,10 @@ public final class CallService extends Service {
 		}
 		webId = null;
 		webPeerTopic = null;
+		remoteCameraTopic = null;
+		zoomPending = false;
+		// The next call starts from the configured zoom, not where the last caller left this camera.
+		if (video != null && settings != null) video.setZoom(settings.videoZoom, 0, 0);
 		main.removeCallbacks(answer);
 		main.removeCallbacks(noAnswer);
 		main.removeCallbacks(noConnection);

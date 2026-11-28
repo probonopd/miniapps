@@ -99,10 +99,10 @@ public final class CallActivity extends Activity implements CallService.Listener
 
 		root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutRemote());
 
-		// Host-driven digital zoom of this device's camera (what the far end sees): the GPU crop does it before the
-		// encoder, so it costs no CPU and no bandwidth. Two fingers pinch to zoom (1x to 4x), one finger drags to
-		// move the cut-out while zoomed, a double tap goes back to the full picture. The hang-up button, a single
-		// tap, still works because it consumes its own touch.
+		// Pinch to zoom the FAR end's camera onto a person (the picture shown here); the far device does the crop in
+		// its GPU before it encodes, so it costs no CPU and no bandwidth there. Two fingers pinch to zoom (1x to 4x),
+		// one finger drags to move the cut-out while zoomed, a double tap goes back to the full picture. The hang-up
+		// button, a single tap, still works because it consumes its own touch.
 		scale = new android.view.ScaleGestureDetector(this, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
 			@Override
 			public boolean onScale(android.view.ScaleGestureDetector d) {
@@ -145,7 +145,8 @@ public final class CallActivity extends Activity implements CallService.Listener
 	private void applyZoom() {
 		CallService s = CallService.get();
 		if (s != null) {
-			s.setZoom(zoom, panX, panY);
+			// Zooms the far end's camera (the picture shown here), e.g. onto a person across the room.
+			s.setRemoteZoom(zoom, panX, panY);
 		}
 	}
 
@@ -158,7 +159,8 @@ public final class CallActivity extends Activity implements CallService.Listener
 			return;
 		}
 		s.setListener(this);
-		zoom = s.zoom();
+		// The far camera starts at its own zoom each call; the pinch here drives it from 1x.
+		zoom = 1f;
 		panX = 0f;
 		panY = 0f;
 		onStateChanged();
