@@ -152,6 +152,7 @@ public final class CallService extends Service {
 			audio = new AudioBridge(prefix, settings.micSource, settings.micGainDb, settings.speakerGainDb,
 					settings.callAudio, settings.webrtcAudio);
 			video = new VideoBridge(prefix, this::displayDegrees);
+			video.setZoom(settings.videoZoom, 0, 0);
 			startHelper();
 			watchNetwork();
 			if (settings.hasMqtt()) startSignaling();
@@ -433,6 +434,20 @@ public final class CallService extends Service {
 	VideoBridge video() {
 		return video;
 	}
+
+	/** Digital zoom of the sent camera picture (1 = none); kept for the rest of the call. */
+	void setZoom(float z) {
+		setZoom(z, 0, 0);
+	}
+
+	void setZoom(float z, float px, float py) {
+		if (video != null) video.setZoom(z, px, py);
+	}
+
+	float zoom() {
+		return video != null ? video.zoom() : 1f;
+	}
+
 
 	/**
 	 * Why calls and messages cannot go out now, for people (no network, the server unreachable), or null when they

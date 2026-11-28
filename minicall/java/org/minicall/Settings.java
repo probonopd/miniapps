@@ -65,6 +65,8 @@ final class Settings {
 	final int videoHeight;
 	final int videoFps;
 	final int videoBitrate;
+	/** Fixed digital zoom of the sent camera picture, 1 = none. */
+	final float videoZoom;
 	final String mqttHost;
 	final int mqttPort;
 	final String mqttUser;
@@ -85,6 +87,7 @@ final class Settings {
 		String audioMode = "auto", self = "auto", processing = "webrtc";
 		Map<String, String> babyKeys = new LinkedHashMap<>();
 		int source = -1, width = 0, height = 0, fps = 30, bitrate = 0;
+		float zoom = 1f;
 		String mHost = "", mUser = "", mPassword = "", mTopic = "", web = "contacts";
 		int mPort = 8883;
 		boolean mTls = true;
@@ -132,6 +135,7 @@ final class Settings {
 				}
 				case "video-fps": fps = Integer.parseInt(v); break;
 				case "video-bitrate": bitrate = Integer.parseInt(v); break;
+				case "video-zoom": zoom = Float.parseFloat(v); break;
 				case "mqtt-host": mHost = v; break;
 				case "mqtt-port": mPort = Integer.parseInt(v); break;
 				case "mqtt-user": mUser = v; break;
@@ -215,6 +219,7 @@ final class Settings {
 		videoHeight = height;
 		videoFps = fps;
 		videoBitrate = bitrate;
+		videoZoom = Math.max(1f, Math.min(CameraEncoder.MAX_ZOOM, zoom));
 		mqttHost = mHost;
 		mqttPort = mPort;
 		mqttUser = mUser;

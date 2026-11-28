@@ -54,6 +54,12 @@ final class CameraEncoder {
 	private final Handler handler;
 	private final float[] texMatrix = new float[16];
 	private final float[] posMatrix = new float[16];
+	// Digital zoom: posMatrix = zoomPan * basePos, so the zoom is a change of this matrix, not extra pixel work.
+	private final float[] basePos = new float[16];
+	private final float[] flipMatrix = new float[16];
+	static final float MAX_ZOOM = 4f;
+	private volatile float zoom = 1f;
+	private float panX, panY;
 	private Camera camera;
 	private SurfaceTexture texture;
 	private Surface input;
@@ -252,12 +258,43 @@ final class CameraEncoder {
 		float[] cover = new float[16];
 		Matrix.setIdentityM(cover, 0);
 		Matrix.scaleM(cover, 0, scaleX, scaleY, 1);
-		Matrix.multiplyMM(posMatrix, 0, cover, 0, turn, 0);
+		Matrix.multiplyMM(basePos, 0, cover, 0, turn, 0);
 		// People expect to see themselves as in a mirror.
-		float[] flip = new float[16];
-		Matrix.setIdentityM(flip, 0);
-		Matrix.scaleM(flip, 0, -1, 1, 1);
-		Matrix.multiplyMM(mirrorMatrix, 0, flip, 0, posMatrix, 0);
+		Matrix.setIdentityM(flipMatrix, 0);
+		Matrix.scaleM(flipMatrix, 0, -1, 1, 1);
+		applyZoom();
+	}
+
+	/**
+	 * Digital zoom (1 = none, up to MAX_ZOOM) and pan in output coordinates (-1 to 1, 0 = centered), applied
+	 * before the encoder. It only changes the drawing matrix, so the GPU does the same work and the encoder keeps
+	 * the same size and bitrate: no measurable CPU or bandwidth cost. Safe to call from any thread.
+	 */
+	void setZoom(float z, float px, float py) {
+		float cz = Math.max(1f, Math.min(MAX_ZOOM, z));
+		float lim = cz - 1f;
+		float cx = Math.max(-lim, Math.min(lim, px));
+		float cy = Math.max(-lim, Math.min(lim, py));
+		zoom = cz;
+		handler.post(() -> {
+			panX = cx;
+			panY = cy;
+			if (display != EGL14.EGL_NO_DISPLAY) applyZoom();
+		});
+	}
+
+	float zoom() {
+		return zoom;
+	}
+
+	// posMatrix = translate(pan) * scale(zoom) * (cover * turn); clipping to the viewport keeps the zoomed window.
+	private void applyZoom() {
+		float[] zp = new float[16];
+		Matrix.setIdentityM(zp, 0);
+		Matrix.translateM(zp, 0, panX, panY, 0);
+		Matrix.scaleM(zp, 0, zoom, zoom, 1);
+		Matrix.multiplyMM(posMatrix, 0, zp, 0, basePos, 0);
+		Matrix.multiplyMM(mirrorMatrix, 0, flipMatrix, 0, posMatrix, 0);
 	}
 
 	/** The self view's texture (from a TextureView) and its size, or null to stop drawing it. */

@@ -51,6 +51,7 @@ display-name=Wohnzimmer
 #video-size=auto             # the screen's shape, at most 1280x720; or WIDTHxHEIGHT
 #video-fps=30
 #video-bitrate=0              # 0: from size and frame rate
+#video-zoom=1                 # digital zoom of the sent picture, 1 to 4; pinch on the call screen to change it live
 # Sound. auto: phones (devices with telephony) use call mode with the loudspeaker and the voice call microphone
 # (source 7), so that their echo canceller works; other devices (Echo Show) the media stream and capture source 6
 # (the Echo Show's echo-cancelled stream; its call path is silent).

@@ -32,6 +32,9 @@ public final class CallActivity extends Activity implements CallService.Listener
 	private TextureView self;
 	private TextView status;
 	private int remoteW = 4, remoteH = 3;
+	private android.view.ScaleGestureDetector scale;
+	private android.view.GestureDetector moveTap;
+	private float zoom = 1f, panX, panY;
 
 	@Override
 	protected void onCreate(Bundle state) {
@@ -95,7 +98,55 @@ public final class CallActivity extends Activity implements CallService.Listener
 		root.addView(hangup, bp);
 
 		root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutRemote());
+
+		// Host-driven digital zoom of this device's camera (what the far end sees): the GPU crop does it before the
+		// encoder, so it costs no CPU and no bandwidth. Two fingers pinch to zoom (1x to 4x), one finger drags to
+		// move the cut-out while zoomed, a double tap goes back to the full picture. The hang-up button, a single
+		// tap, still works because it consumes its own touch.
+		scale = new android.view.ScaleGestureDetector(this, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+			@Override
+			public boolean onScale(android.view.ScaleGestureDetector d) {
+				zoom = Math.max(1f, Math.min(4f, zoom * d.getScaleFactor()));
+				applyZoom();
+				return true;
+			}
+		});
+		moveTap = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
+			@Override
+			public boolean onScroll(android.view.MotionEvent e1, android.view.MotionEvent e2, float dx, float dy) {
+				if (zoom <= 1f || scale.isInProgress()) {
+					return false;
+				}
+				int w = Math.max(1, root.getWidth()), h = Math.max(1, root.getHeight());
+				// Drag the picture with the finger: the cut-out moves the opposite way.
+				panX += dx * 2f / w;
+				panY -= dy * 2f / h;
+				applyZoom();
+				return true;
+			}
+
+			@Override
+			public boolean onDoubleTap(android.view.MotionEvent e) {
+				zoom = 1f;
+				panX = 0f;
+				panY = 0f;
+				applyZoom();
+				return true;
+			}
+		});
+		root.setOnTouchListener((v, e) -> {
+			scale.onTouchEvent(e);
+			moveTap.onTouchEvent(e);
+			return true;
+		});
 		setContentView(root);
+	}
+
+	private void applyZoom() {
+		CallService s = CallService.get();
+		if (s != null) {
+			s.setZoom(zoom, panX, panY);
+		}
 	}
 
 	@Override
@@ -107,6 +158,9 @@ public final class CallActivity extends Activity implements CallService.Listener
 			return;
 		}
 		s.setListener(this);
+		zoom = s.zoom();
+		panX = 0f;
+		panY = 0f;
 		onStateChanged();
 	}
 

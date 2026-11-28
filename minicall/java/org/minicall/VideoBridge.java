@@ -44,6 +44,8 @@ final class VideoBridge {
 	private Surface remoteSurface;
 	private Display listener;
 	private volatile boolean decoderReset;
+	// Digital zoom, remembered so a camera started later in the call (a reconnect) gets it too.
+	private volatile float zoom = 1f, panX, panY;
 	// Counters for the log line every few seconds.
 	private volatile int decFrames;
 	private CameraEncoder activeCamera;
@@ -102,6 +104,23 @@ final class VideoBridge {
 		}
 	}
 
+	/** Digital zoom (1 = none) and pan; takes effect at once and stays for the rest of the call. */
+	void setZoom(float z, float px, float py) {
+		zoom = Math.max(1f, Math.min(CameraEncoder.MAX_ZOOM, z));
+		float lim = zoom - 1f;
+		panX = Math.max(-lim, Math.min(lim, px));
+		panY = Math.max(-lim, Math.min(lim, py));
+		CameraEncoder c;
+		synchronized (lock) {
+			c = activeCamera;
+		}
+		if (c != null) c.setZoom(zoom, panX, panY);
+	}
+
+	float zoom() {
+		return zoom;
+	}
+
 	// --- camera -> encoder -> helper
 
 	private void runCamera(LocalSocket s) throws IOException {
@@ -129,6 +148,7 @@ final class VideoBridge {
 		Display l;
 		synchronized (lock) {
 			activeCamera = cam;
+			cam.setZoom(zoom, panX, panY);
 			l = listener;
 			if (selfTexture != null) cam.setPreview(selfTexture, selfW, selfH);
 		}
