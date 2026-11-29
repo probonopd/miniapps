@@ -1,6 +1,6 @@
 # Builds all mini apps for 32-bit ARM, 64-bit ARM and Intel (x86_64) and, on main, signs and publishes them as a
 # GitHub release that Obtainium can follow: one release per run, tag v1.0.<run>, one APK per app and ABI
-# (<app>-<version>-<abi>.apk; minicaptive, minicam and minimirror have no native code and come as one <app>-<version>.apk).
+# (<app>-<version>-<abi>.apk; minicaptive and minicam have no native code and come as one <app>-<version>.apk).
 name: build
 
 on:
@@ -165,6 +165,9 @@ jobs:
           printf '#!/bin/sh\nexec java -jar "%s/bin/apktool.jar" "$@"\n' "$HOME" > "$HOME/bin/apktool"
           chmod +x "$HOME/bin/apktool"
           echo "$HOME/bin" >> "$GITHUB_PATH"
+          # zig for minimirror's control helper (a static program per processor, built with the APK).
+          pip install -q "ziglang==$ZIGLANG"
+          echo "ZIG=$(python -c 'import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" >> "$GITHUB_ENV"
       - name: Cache Maven downloads
         uses: actions/cache@v6
         with:
@@ -210,14 +213,13 @@ jobs:
       - name: Collect
         run: |
           mkdir dist
-          for app in minitv minicall minisshd; do
+          for app in minitv minicall minisshd minimirror; do
             for abi in armeabi-v7a arm64-v8a x86_64; do
               cp "$app/$app-$abi.apk" "dist/$app-$VERSION-$abi.apk"
             done
           done
           cp minicaptive/minicaptive.apk "dist/minicaptive-$VERSION.apk"
           cp minicam/minicam.apk "dist/minicam-$VERSION.apk"
-          cp minimirror/minimirror.apk "dist/minimirror-$VERSION.apk"
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:
@@ -276,4 +278,4 @@ jobs:
           git push origin "v$VERSION"
           for f in miniha-bin/miniha-*; do mv "$f" "dist/$(basename "$f" | sed "s/^miniha-/miniha-$VERSION-/")"; done
           gh release create "v$VERSION" dist/* --verify-tag --title "miniapps $VERSION" --notes \
-            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam and minimirror run on all. miniha comes as a static binary per OS and processor (miniha-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
+            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive and minicam run on all. miniha comes as a static binary per OS and processor (miniha-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."

@@ -63,6 +63,42 @@ public final class MinimirrorTest {
 		// Turned, 1080 wide by 1920 high on a 720 high screen: scale 0.375, so 720x405 before turning.
 		check(near(f[0], 720f / 1280) && near(f[1], 405f / 720), "turned frame keeps its proportions");
 
+		// What the helper answers to "list" for a USB camera (shortened from a Logitech C920).
+		List<Control> controls = Control.parse(Arrays.asList(
+				"class 9961473 User Controls",
+				"ctrl 9963776 1 0 255 1 128 140 0 Brightness",
+				"ctrl 9963800 3 0 2 1 2 1 0 Power Line Frequency",
+				"item 9963800 0 Disabled", "item 9963800 1 50 Hz", "item 9963800 2 60 Hz",
+				"ctrl 10094849 3 0 3 1 3 3 0 Exposure, Auto",
+				"item 10094849 1 Manual Mode", "item 10094849 3 Aperture Priority Mode",
+				"ctrl 10094858 1 0 250 5 0 0 16 Focus (absolute)",
+				"ctrl 10094860 2 0 1 1 1 1 0 Focus, Auto"));
+		check(controls.size() == 5, "five controls, the class heading skipped");
+		Control brightness = controls.get(0);
+		check(brightness.key.equals("v4l2:9963776") && brightness.value == 140 && brightness.def == 128,
+				"an integer with value and default");
+		check(brightness.next(1) == 152 && brightness.next(-1) == 128, "Left/Right: a twentieth of the range");
+		brightness.value = 250;
+		check(brightness.next(1) == 255, "stops at the end of the range");
+		Control power = controls.get(1);
+		check(power.items.size() == 3 && power.items.get(1).equals("50 Hz"), "menu entries with labels");
+		check(power.next(1) == 2 && power.next(-1) == 0, "a menu steps through its entries");
+		Control exposure = controls.get(2);
+		check(exposure.next(-1) == 1 && exposure.next(1) == 3, "menu with holes steps over them");
+		Control focus = controls.get(3);
+		check(focus.inactive() && focus.next(1) == 10, "inactive flag, steps on the control's own grid");
+		check(focus.snap(7) == 5 && focus.snap(8) == 10 && focus.snap(300) == 250, "snapped to the grid");
+		check(focus.choices(11).equals(Arrays.asList(0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250)),
+				"eleven choices over the range");
+		check(controls.get(4).next(1) == 0, "a switch flips");
+		boolean refused = false;
+		try {
+			Control.parse(Collections.singletonList("item 1 0 orphan"));
+		} catch (IllegalArgumentException e) {
+			refused = true;
+		}
+		check(refused, "a menu entry without its control is an error");
+
 		if (failed > 0) {
 			System.out.println(failed + " failed");
 			System.exit(1);

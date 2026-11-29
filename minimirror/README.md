@@ -1,7 +1,7 @@
 # minimirror
 
 The picture of the camera on the whole screen, like a mirror, on a TV box with a USB camera or on a phone (Android
-7.0 and newer). Nothing else: no sound, no network, no recording (yet).
+7.0 and newer). No sound, no network, no recording (yet).
 
 - **Camera:** an attached (USB) camera before the device's own, else the front camera. Plugged in later, it is
   picked up by itself; when another app holds it (minicall during a call), minimirror says so and takes it back as
@@ -13,15 +13,35 @@ The picture of the camera on the whole screen, like a mirror, on a TV box with a
   keeps its proportions (black bars where the screen's differ).
 - **Menu:** OK on the remote, or a tap on a touch screen, opens minitv's channel list (the shared `org.miniapps.ui`
   code) on the left: "Spiegelbild" turns mirroring on and off (on by default, as in a mirror), "Auflösung" lists the
-  camera's sizes with their frame rates, the best at the top. Up and Down move, OK chooses, Back goes up one list;
-  it closes by itself after 15 s. Both settings are kept.
+  camera's sizes with their frame rates, the best at the top, then every setting the camera has (below). Up and Down
+  move, OK chooses or opens a setting's values, Left and Right change the selected setting in place, Back goes up
+  one list; it closes by itself after 15 s.
+- **Camera settings:** all that the camera offers, from two sources, each only where it exists:
+  - Android's camera stack: digital zoom, exposure compensation, white balance, focus mode, anti-flicker, effects
+    (only those with more than one choice).
+  - The camera's own controls from its kernel driver (V4L2; for a USB camera uvcvideo): brightness, contrast,
+    white balance, exposure, focus, pan, tilt, zoom and whatever else the camera reports, with its ranges, steps and
+    menu entries. Nothing is specific to one camera model: the list is what the driver says. Known controls get
+    German or English names; others keep the driver's. A setting that an automatic currently overrides (manual
+    focus while autofocus is on) says so. "Exposure, Auto Priority" ("Weniger Bilder bei wenig Licht") is what
+    makes a webcam drop to 15-24 frames per second in a dim room: off, it keeps the full frame rate.
+  - Every changed setting is kept per camera (by its name) and put back when the camera is opened again, as a USB
+    camera forgets them when it loses power. "Alles zurücksetzen" returns all to the camera's defaults.
+  - The driver's controls need the camera's device node to be open to apps (TV boxes such as the X96mini; not on
+    phones or the Echo Show, where Android's settings remain). A small helper program (`helper/v4l2ctl.c`, static,
+    built with zig per processor) reads and sets them while the camera streams. With several cameras attached, it
+    takes the device node that is streaming, so it never changes another camera's settings.
+- **Several cameras:** an attached camera is preferred; Android counts the cameras of some drivers only at boot
+  (the X96mini: a second USB camera appears after a restart).
+- **A stalled picture** (another USB camera plugged in or out can make the camera driver stop the one on the
+  screen without telling the app) is noticed after 4 s without a frame, and the camera is opened again.
 - **Language:** every text on the screen is German when Android is set to German, English otherwise.
 
 ## Build and test
 
 ```sh
-sh build.sh   # minimirror.apk, signed with the shared key (see ../common/apk.sh)
-sh test.sh    # host tests: choice of size and frame rate, placement on the screen
+sh build.sh   # minimirror.apk, signed with the shared key (see ../common/apk.sh); needs zig for the helper
+sh test.sh    # host tests: size and frame rate, placement, the helper's protocol and the settings' steps
 ```
 
 ## Notes
@@ -29,6 +49,7 @@ sh test.sh    # host tests: choice of size and frame rate, placement on the scre
 - On the X96mini (Android 10) the camera has a HAL1 ("legacy") driver, so camera2 runs through Android's legacy
   layer; a C920 gives 1920x1080 with the hardware MJPEG decoder; the legacy layer copies each frame once more on the GPU, which costs the app about half of one
   core. In a dim
-  room the camera lowers its frame rate by itself for a longer exposure (about 24 per second at 1080p).
+  room the camera lowers its frame rate by itself for a longer exposure (about 24 per second at 1080p) while
+  "Exposure, Auto Priority" is on.
 - Recording: the capture session takes a list of target surfaces, so a MediaRecorder's or MediaCodec's input
   surface can join the screen's without a copy.

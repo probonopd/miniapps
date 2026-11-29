@@ -22,6 +22,7 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.Range;
 import android.view.Gravity;
@@ -51,6 +52,10 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private static final long LIST_CLOSE_MS = 15000;
 	private static final String PREF_MIRRORED = "mirrored";
 	private static final String PREF_SIZE = "size";
+	/** No frame for this long while the picture should run: the camera stack lost the camera without a word. */
+	private static final long STALL_MS = 4000;
+	/** Values an integer setting's own list offers, spread over its range. */
+	private static final int CHOICES = 11;
 
 	private final Handler main = new Handler(Looper.getMainLooper());
 	private final Runnable closeList = this::closeList;
@@ -59,8 +64,14 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private TextureView view;
 	private TextView message;
 	private ListPanel list;
-	// The open list page: null for the main page, else the sizes.
+	// The open list page: the main page (both null), the sizes, or the values of one setting.
 	private List<Picture.Size> sizePage;
+	private Control valuePage;
+	private List<Integer> values;
+	// The settings on the main page, in its order after the two fixed rows.
+	private List<Control> rows = Collections.emptyList();
+	private int mainCursor;
+	private CameraSettings settings;
 	private boolean started;
 
 	// The camera in use; all of it on the main thread, where its callbacks arrive too.
@@ -74,6 +85,21 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private int[][] fpsRanges;
 	private Picture.Size size;
 	private int rotation;
+	private CameraControls androidControls;
+	private CaptureRequest.Builder request;
+	private long lastFrame;
+	private final Runnable watchdog = new Runnable() {
+		@Override
+		public void run() {
+			// A USB camera plugged in or out can make the camera driver stop the one on the screen without telling.
+			if (session != null && SystemClock.uptimeMillis() - lastFrame > STALL_MS) {
+				Log.i(TAG, "no frame for " + STALL_MS + " ms: opening the camera again");
+				restart();
+				return;
+			}
+			main.postDelayed(this, STALL_MS / 2);
+		}
+	};
 
 	private final CameraManager.AvailabilityCallback availability = new CameraManager.AvailabilityCallback() {
 		@Override
@@ -91,6 +117,27 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		prefs = getPreferences(Context.MODE_PRIVATE);
 		cameras = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+		settings = new CameraSettings(getApplicationInfo().nativeLibraryDir + "/libv4l2ctl.so", prefs, main,
+				new CameraSettings.Listener() {
+					@Override
+					public void changed() {
+						if (list.isOpen()) {
+							refreshList();
+						}
+					}
+
+					@Override
+					public void requestChanged() {
+						repeat();
+					}
+
+					@Override
+					public void failed(String why) {
+						Log.i(TAG, why);
+						say(why);
+						main.postDelayed(() -> say(""), STALL_MS);
+					}
+				});
 		FrameLayout screen = new FrameLayout(this);
 		screen.setBackgroundColor(Ui.BLACK);
 		view = new TextureView(this);
@@ -134,6 +181,12 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private void hideBars() {
 		getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
 				| View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+	}
+
+	@Override
+	protected void onDestroy() {
+		settings.destroy();
+		super.onDestroy();
 	}
 
 	@Override
@@ -186,6 +239,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 				return;
 			}
 			CameraCharacteristics c = cameras.getCameraCharacteristics(cameraId);
+			androidControls = new CameraControls(c);
 			StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
 			List<Picture.Size> offered = new ArrayList<>();
 			for (android.util.Size s : map.getOutputSizes(SurfaceTexture.class)) {
@@ -248,6 +302,9 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	}
 
 	private void close() {
+		main.removeCallbacks(watchdog);
+		settings.stop();
+		request = null;
 		if (session != null) {
 			session.close();
 			session = null;
@@ -288,7 +345,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 					}
 					session = s;
 					try {
-						CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+						request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
 						for (Surface t : targets) {
 							request.addTarget(t);
 						}
@@ -296,9 +353,13 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 						if (fps != null) {
 							request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps[0], fps[1]));
 						}
-						s.setRepeatingRequest(request.build(), null, main);
 						Log.i(TAG, "showing " + size + (fps == null ? "" : ", range " + fps[0] + "-" + fps[1]));
 						say("");
+						// Puts the saved settings into the request and starts it (requestChanged).
+						settings.started(cameraId, androidControls);
+						lastFrame = SystemClock.uptimeMillis();
+						main.removeCallbacks(watchdog);
+						main.postDelayed(watchdog, STALL_MS / 2);
 					} catch (CameraAccessException | IllegalStateException e) {
 						Log.i(TAG, "request: " + e);
 						say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
@@ -312,6 +373,20 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 			}, main);
 		} catch (CameraAccessException | IllegalStateException e) {
 			Log.i(TAG, "session: " + e);
+			say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
+		}
+	}
+
+	/** (Re)starts the screen's repeating request with the current settings of Android's camera stack. */
+	private void repeat() {
+		if (session == null || request == null) {
+			return;
+		}
+		settings.android().apply(request);
+		try {
+			session.setRepeatingRequest(request.build(), null, main);
+		} catch (CameraAccessException | IllegalStateException e) {
+			Log.i(TAG, "request: " + e);
 			say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
 		}
 	}
@@ -377,31 +452,106 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 
 	@Override
 	public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+		lastFrame = SystemClock.uptimeMillis();
 	}
 
 	// -- menu
 
 	private void showMenu() {
+		boolean back = sizePage != null || valuePage != null;
 		sizePage = null;
-		List<String> rows = new ArrayList<>();
-		rows.add(prefs.getBoolean(PREF_MIRRORED, true) ? Ui.word("Spiegelbild: an", "Mirrored: on")
-				: Ui.word("Spiegelbild: aus", "Mirrored: off"));
-		rows.add(Ui.word("Auflösung: ", "Resolution: ") + (size == null ? "-" : size.width + " x " + size.height));
-		list.open(rows, null, 0);
+		valuePage = null;
+		// Back from a sub page onto the row that led there.
+		refreshList(back ? mainCursor : 0);
 		keepListOpen();
+	}
+
+	/**
+	 * The rows of the page that is open: mirroring and resolution, then every setting with its value, then a reset;
+	 * or the sizes; or the values of one setting.
+	 */
+	private void refreshList() {
+		refreshList(list.isOpen() ? list.cursor() : 0);
+	}
+
+	private void refreshList(int cursor) {
+		List<String> texts = new ArrayList<>();
+		List<String> details = new ArrayList<>();
+		if (sizePage != null) {
+			for (Picture.Size s : sizePage) {
+				texts.add(s.toString());
+				details.add(null);
+			}
+		} else if (valuePage != null) {
+			for (int v : values) {
+				texts.add(Names.value(valuePage, v) + (v == valuePage.def ? Ui.word(" (Standard)", " (default)") : ""));
+				details.add(null);
+			}
+		} else {
+			texts.add(prefs.getBoolean(PREF_MIRRORED, true) ? Ui.word("Spiegelbild: an", "Mirrored: on")
+					: Ui.word("Spiegelbild: aus", "Mirrored: off"));
+			details.add(null);
+			texts.add(Ui.word("Auflösung: ", "Resolution: ") + (size == null ? "-" : size.width + " x " + size.height));
+			details.add(null);
+			rows = settings.controls();
+			for (Control c : rows) {
+				String value = Names.value(c, c.value);
+				texts.add(Names.of(c) + (value.isEmpty() ? "" : ": " + value));
+				details.add(detail(c));
+			}
+			if (!rows.isEmpty()) {
+				texts.add(Ui.word("Alles zurücksetzen", "Reset everything"));
+				details.add(null);
+			}
+		}
+		list.open(texts, details, Math.min(cursor, texts.size() - 1));
+	}
+
+	/** The second line of a setting while it is selected: what can be done with it, or why not. */
+	private static String detail(Control c) {
+		if (c.readOnly()) {
+			return Ui.word("Nur anzeigen", "Read only");
+		}
+		if (c.inactive()) {
+			return Ui.word("Wird gerade automatisch geregelt", "Set automatically now");
+		}
+		switch (c.type) {
+		case Control.BUTTON:
+			return Ui.word("OK führt es aus", "OK runs it");
+		case Control.INTEGER:
+			return Names.value(c, c.min) + " - " + Names.value(c, c.max) + Ui.word(", Standard ", ", default ")
+					+ Names.value(c, c.def) + Ui.word("; Links/Rechts ändert", "; Left/Right changes");
+		default:
+			return Ui.word("Links/Rechts ändert", "Left/Right changes");
+		}
 	}
 
 	private void showSizes() {
 		if (sizes.isEmpty()) {
 			return;
 		}
+		mainCursor = list.cursor();
 		sizePage = sizes;
-		List<String> rows = new ArrayList<>();
-		for (Picture.Size s : sizes) {
-			rows.add(s.toString());
-		}
-		list.open(rows, null, size == null ? 0 : Math.max(0, sizes.indexOf(size)));
+		refreshList(Math.max(0, sizes.indexOf(size)));
 		keepListOpen();
+	}
+
+	private void showValues(Control c) {
+		mainCursor = list.cursor();
+		valuePage = c;
+		if (c.isMenu()) {
+			values = new ArrayList<>(c.items.keySet());
+		} else {
+			values = c.choices(CHOICES);
+		}
+		refreshList(Math.max(0, values.indexOf(c.value)));
+		keepListOpen();
+	}
+
+	/** The setting on the main page's row {@code index}, or null for the fixed rows and the reset. */
+	private Control rowControl(int index) {
+		int i = index - 2;
+		return sizePage == null && valuePage == null && i >= 0 && i < rows.size() ? rows.get(i) : null;
 	}
 
 	private void chosen(int index) {
@@ -409,13 +559,47 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 			prefs.edit().putString(PREF_SIZE, sizePage.get(index).key()).apply();
 			closeList();
 			restart();
-		} else if (index == 0) {
+			return;
+		}
+		if (valuePage != null) {
+			settings.set(valuePage, values.get(index));
+			showMenu();
+			return;
+		}
+		if (index == 0) {
 			prefs.edit().putBoolean(PREF_MIRRORED, !prefs.getBoolean(PREF_MIRRORED, true)).apply();
 			place();
-			showMenu();
-		} else {
+			refreshList();
+		} else if (index == 1) {
 			showSizes();
+		} else if (index == rows.size() + 2) {
+			settings.reset();
+		} else {
+			Control c = rowControl(index);
+			if (c.readOnly()) {
+				return;
+			}
+			if (c.type == Control.BUTTON) {
+				settings.set(c, 1);
+			} else if (c.type == Control.BOOLEAN) {
+				settings.set(c, c.next(1));
+			} else {
+				showValues(c);
+			}
 		}
+	}
+
+	/** Left or Right on a setting of the main page changes it in place. */
+	private boolean adjust(int direction) {
+		Control c = rowControl(list.cursor());
+		if (c == null || c.readOnly() || c.type == Control.BUTTON) {
+			return false;
+		}
+		int v = c.next(direction);
+		if (v != c.value) {
+			settings.set(c, v);
+		}
+		return true;
 	}
 
 	private void keepListOpen() {
@@ -426,13 +610,14 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private void closeList() {
 		main.removeCallbacks(closeList);
 		sizePage = null;
+		valuePage = null;
 		list.close();
 	}
 
 	@Override
 	public void onBackPressed() {
 		if (list.isOpen()) {
-			if (sizePage != null) {
+			if (sizePage != null || valuePage != null) {
 				showMenu();
 			} else {
 				closeList();
@@ -455,6 +640,12 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 			}
 			if (ok) {
 				chosen(list.cursor());
+				keepListOpen();
+				return true;
+			}
+			if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+				adjust(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+				keepListOpen();
 				return true;
 			}
 			if (keyCode == KeyEvent.KEYCODE_MENU) {

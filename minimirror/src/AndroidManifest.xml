@@ -9,8 +9,10 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- extractNativeLibs: the control helper is run as a program from nativeLibraryDir, so it must exist as a file. -->
     <application
         android:label="minimirror"
+        android:extractNativeLibs="true"
         android:icon="@drawable/ic_mirror"
         android:banner="@drawable/ic_mirror"
         android:allowBackup="false"
