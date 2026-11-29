@@ -1,1 +1,5 @@
-keys/
+# The shared signing key (common/apk.sh); only the top-level one, as minitunnel has a Go package named keys.
+/keys/
+# A global "core*" rule (core dumps) would hide miniha's Go package named core and its files.
+!/miniha/internal/core/
+!/miniha/internal/core/core*.go
