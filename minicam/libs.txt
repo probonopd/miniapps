@@ -1,0 +1,17 @@
+# url-base|path (all downloads of the build; sha256 pinned in libs.sha256)
+G|androidx/media3/media3-common/1.11.1/media3-common-1.11.1.aar
+G|androidx/media3/media3-container/1.11.1/media3-container-1.11.1.aar
+G|androidx/media3/media3-database/1.11.1/media3-database-1.11.1.aar
+G|androidx/media3/media3-datasource/1.11.1/media3-datasource-1.11.1.aar
+G|androidx/media3/media3-decoder/1.11.1/media3-decoder-1.11.1.aar
+G|androidx/media3/media3-extractor/1.11.1/media3-extractor-1.11.1.aar
+G|androidx/media3/media3-exoplayer/1.11.1/media3-exoplayer-1.11.1.aar
+G|androidx/annotation/annotation-experimental/1.3.1/annotation-experimental-1.3.1.aar
+M|com/google/guava/guava/33.3.1-android/guava-33.3.1-android.jar
+M|com/google/guava/failureaccess/1.0.2/failureaccess-1.0.2.jar
+G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
+M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
+# FreeSans Bold, the typeface of all texts (GNU FreeFont, GPLv3 with the font exception: embedding it in a document or app does not make that GPL)
+U|https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip
+# compile only (the annotations Media3 is built with; not in the APK)
+G|androidx/annotation/annotation/1.3.0/annotation-1.3.0.jar

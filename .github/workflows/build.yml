@@ -1,6 +1,6 @@
 # Builds all mini apps for 32-bit ARM, 64-bit ARM and Intel (x86_64) and, on main, signs and publishes them as a
 # GitHub release that Obtainium can follow: one release per run, tag v1.0.<run>, one APK per app and ABI
-# (<app>-<version>-<abi>.apk; minicaptive has no native code and comes as one <app>-<version>.apk).
+# (<app>-<version>-<abi>.apk; minicaptive and minicam have no native code and come as one <app>-<version>.apk).
 name: build
 
 on:
@@ -173,6 +173,7 @@ jobs:
             minicall/build/libs
             minisshd/build/libs
             minicaptive/build/libs
+            minicam/build/libs
           key: libs-${{ hashFiles('*/libs.sha256') }}
       - uses: actions/download-artifact@v8
         with:
@@ -203,6 +204,7 @@ jobs:
           sh minicall/build.sh
           sh minisshd/build.sh
           sh minicaptive/build.sh
+          sh minicam/build.sh
       - name: Collect
         run: |
           mkdir dist
@@ -212,6 +214,7 @@ jobs:
             done
           done
           cp minicaptive/minicaptive.apk "dist/minicaptive-$VERSION.apk"
+          cp minicam/minicam.apk "dist/minicam-$VERSION.apk"
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:
@@ -270,4 +273,4 @@ jobs:
           git push origin "v$VERSION"
           for f in miniha-bin/miniha-*; do mv "$f" "dist/$(basename "$f" | sed "s/^miniha-/miniha-$VERSION-/")"; done
           gh release create "v$VERSION" dist/* --verify-tag --title "miniapps $VERSION" --notes \
-            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive runs on all. miniha comes as a static binary per OS and processor (miniha-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
+            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive and minicam run on all. miniha comes as a static binary per OS and processor (miniha-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
