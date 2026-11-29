@@ -423,6 +423,22 @@ Deliberately **not** disabled:
   USB adb is unaffected. (A reboot resets the property to 5555 because
   `init.cronos.rc` sets it again; `amazonblock.sh` does not touch it.)
 
+## 11a. Staying reachable (JDWP refusals)
+
+On 2026-11-29 the Echo answered neither adb (TCP 5555 accepted, adb "offline") nor minitunnel, and only a power
+cycle helped. The run before had ended its kernel log on 2026-11-21 (4.7 days of uptime, no panic); logd had been
+losing logs from then on. Its kernel log was full of one refused SELinux access: every app's JDWP thread (every app
+is debuggable with `ro.debuggable=1`) tries once a second to reach adbd's `@jdwp-control`, adbd runs in `su`, and
+the apps' enforcing domains have no rule for that (`audit_lost=2815602` at the end).
+
+`jdwpallow/` adds that rule (`allow { appdomain system_server } su:unix_stream_socket connectto`, 24 rules) to the
+running policy and loads it at every boot, without changing the boot image and only when the booted policy is the
+one it was made from: [jdwpallow/README.md](jdwpallow/README.md). Installed and tested on 2026-11-29: no JDWP
+refusals after a reboot, adb and minitunnel unchanged.
+
+adbd serves one network client at a time: a PC holding a LAN adb connection blocks minitunnel (`adb connect
+127.0.0.1:<port>: failed to connect`) and another PC's adb; `adb disconnect` when done.
+
 ---
 
 ## 12. minitv (TV launcher)
@@ -448,6 +464,23 @@ Deliberately **not** disabled:
 - It declares MAIN/LAUNCHER/LEANBACK_LAUNCHER and HOME; it is **not** set as
   the default home (the Echo launcher Paladin remains HOME).
 
+## 12a. Launcher and screensaver
+
+- **Launcher (HOME):** Amazon's `com.amazon.paladin/.app.MMLauncherActivity` ("Paladin"), the default for
+  `MAIN`/`HOME`. minitv also declares HOME but is not the default (section 12).
+- **Screensaver:** Android's dream, with Amazon's clock face
+  `com.amazon.paladin/com.amazon.displayclockface.dream.ClockDream` (from the same package as the launcher); its
+  window shows up as `Sys2023:dream`. Settings (`settings get secure ...`): `screensaver_enabled=1`,
+  `screensaver_components` and `screensaver_default_component` = the clock face, `screensaver_activate_on_sleep=1`,
+  `screensaver_activate_on_dock=1`; `screen_off_timeout=300000` (5 min); `stay_on_while_plugged_in=0`.
+- **How it starts:** the power manager starts the dream instead of switching the display off when the screen times
+  out (5 minutes without input), whenever the Echo is on power (`mIsPowered=true`, `mDreamsEnabledOnBatteryConfig
+  =false` does not matter on mains), and also on docking. After the power cycle of 2026-11-29 the clock was up
+  within about 2 minutes, before the timeout: something else started it then (probably Paladin); not confirmed.
+- **Back from the screensaver:** a touch, or the wake key (`input keyevent KEYCODE_WAKEUP`), ends the dream and shows
+  the app that was in front before it (not necessarily the launcher). The launcher comes with the HOME action, or
+  when it was the app in front.
+
 ---
 
 ## 13. Scripts
@@ -459,7 +492,7 @@ See `scripts/README.md`. Summary:
 | `udev-rule.sh`, `udevil-automount.sh` | host |
 | `backup-emmc.sh [--second-dump]` | TWRP |
 | `install-boot-root.sh` | TWRP |
-| `skip-setup.sh`, `fix-settings-app.sh`, `install-amazon-block.sh`, `install-amazon-hosts.sh`, `privacy-hardening.sh`, `install-minitv.sh`, `uninstall-amazon-block.sh`, `verify-device.sh` | Fire OS (root adb) |
+| `skip-setup.sh`, `fix-settings-app.sh`, `install-amazon-block.sh`, `install-jdwpallow.sh`, `install-amazon-hosts.sh`, `privacy-hardening.sh`, `install-minitv.sh`, `uninstall-amazon-block.sh`, `verify-device.sh` | Fire OS (root adb) |
 | `install-echowake.sh`, `mic-capture.sh`, `watch-wlan.sh`, `rejected-by-uid.sh` | Fire OS (root adb) |
 | `generate-allow.py`, `generate-uids.py` | host helpers |
 

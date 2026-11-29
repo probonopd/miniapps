@@ -12,6 +12,7 @@ device if several are attached; otherwise the single adb device is used.
 | `skip-setup.sh` | Fire OS | marks provisioned, disables the OOBE wizard, starts the Echo launcher |
 | `fix-settings-app.sh` | Fire OS | restores the Settings config bundle from the APK's assets (fixes the `null/preference-settings.json` crash) |
 | `install-amazon-block.sh` | Fire OS | regenerates the allow list from user-installed apps and installs the strict allowlist + telemetry shutdown |
+| `install-jdwpallow.sh` | Fire OS | adds the SELinux rule that lets apps reach adbd's `@jdwp-control` (needs `libsepol-dev` on the host) and loads it at every boot; see `jdwpallow/README.md` |
 | `install-amazon-hosts.sh` | Fire OS | blackholes Amazon/Alexa/OTA hostnames in `/system/etc/hosts` (idempotent) |
 | `privacy-hardening.sh` | Fire OS | location off, scanning/reporting off, telemetry packages disabled, daemons stopped; camera + mDNS stay on (`--disable-camera` optional) |
 | `install-minitv.sh` | Fire OS | installs the APK with `-g`, pushes the playlist, starts the app |

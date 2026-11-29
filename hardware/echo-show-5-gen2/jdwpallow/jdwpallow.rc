@@ -1,0 +1,11 @@
+# Loads the policy with the JDWP rule before zygote starts the apps (see README.md). In adbd's domain, which is
+# permissive on this boot image and may load a policy; init itself may not.
+service jdwpallow /system/bin/sh /system/bin/jdwpallow.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:adbd:s0
+
+on post-fs-data
+    start jdwpallow
