@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
 """Sign an APK with a v1 (JAR) signature: python3 -I sign.py in.apk out.apk key.pem
 Android 11 accepts v1-only for apps that target SDK 28, so no apksigner is needed.
-The key (RSA 2048, self-signed) is created if key.pem does not exist; keep it to be able to update the app."""
+key.pem is the one key all mini apps share (RSA 2048, the certificate self-signed). It must exist: a new key would
+sign apps that cannot update the installed ones, and minicall would not trust them."""
 import base64, datetime, hashlib, os, sys, zipfile
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs7
 from cryptography.x509.oid import NameOID
 
 src, dst, keyfile = sys.argv[1:4]
-if os.path.exists(keyfile):
-    key = serialization.load_pem_private_key(open(keyfile, "rb").read(), None)
-else:
-    key = rsa.generate_private_key(65537, 2048)
-    with open(os.open(keyfile, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
-        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                  serialization.NoEncryption()))
+if not os.path.exists(keyfile):
+    sys.exit("no signing key at %s: put the key all mini apps share there (keys/signing-key.pem of the main "
+             "checkout, the one minitv is signed with)" % keyfile)
+key = serialization.load_pem_private_key(open(keyfile, "rb").read(), None)
 name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hy310-deshittify")])
 now = datetime.datetime(2026, 1, 1)
 cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())

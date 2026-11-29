@@ -12,8 +12,14 @@
 # Usage, in an app's build.sh:  . "$here/../common/apk.sh"
 
 MINIAPPS=$(cd "$(dirname "$here")" && pwd)
-# Outside the repository's tracked files (keys/ is ignored): never to be committed or published.
-MINIAPPS_KEY=$MINIAPPS/keys/signing-key.pem
+# Outside the repository's tracked files (keys/ is ignored): never to be committed or published. The one in the
+# main checkout, also for a build in a linked worktree (git worktree add), which has no keys/ of its own: an app
+# signed with any other key cannot update the installed one. MINIAPPS_KEY names another file.
+if _git_common=$(git -C "$MINIAPPS" rev-parse --git-common-dir 2>/dev/null); then
+	MINIAPPS_KEY=${MINIAPPS_KEY:-$(cd "$MINIAPPS" && cd "$(dirname "$_git_common")" && pwd)/keys/signing-key.pem}
+else
+	MINIAPPS_KEY=${MINIAPPS_KEY:-$MINIAPPS/keys/signing-key.pem}
+fi
 
 # apk_fetch APPDIR: the app's pinned build inputs into APPDIR/build/libs.
 apk_fetch() {
@@ -104,7 +110,6 @@ YML
 		# CI: the build never sees the key; a separate job signs (common/sign.py) and publishes.
 		cp "$_work/unsigned.apk" "$_out"
 	else
-		mkdir -p "$(dirname "$MINIAPPS_KEY")"
 		python3 -I "$MINIAPPS/common/sign.py" "$_work/unsigned.apk" "$_out" "$MINIAPPS_KEY"
 	fi
 	rm -rf "$_work"

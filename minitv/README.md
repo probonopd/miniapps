@@ -84,9 +84,10 @@ sh build.sh
 It downloads the pinned libraries (`libs.txt`, hashes in `libs.sha256`) into `build/libs`, compiles with `javac`,
 dexes with D8, builds manifest and resources with apktool, adds the dex files and signs (v1 signature; the app
 targets API 28 so Android 11 accepts that). These steps are shared with minicall in `../common/` (`fetch.sh`,
-`apk.sh`, `sign.py`). Both apps are signed with the one key in `../keys/signing-key.pem` (not in git): keep it, an
-update only installs over a version signed with the same key, and minicall takes calls only from apps signed with
-it (`org.minicall.permission.CALL`, declared in both manifests).
+`apk.sh`, `sign.py`). All mini apps are signed with the one key in `../keys/signing-key.pem` (not in git; a build in
+a linked git worktree uses the main checkout's): keep it, an update only installs over a version signed with the
+same key, and minicall takes calls only from apps signed with it (`org.minicall.permission.CALL`, declared in both
+manifests). Without it the build stops; it never makes a new one.
 
 Every text of the app is in FreeSans Bold (GNU FreeFont, downloaded with the libraries, in the APK as
 `assets/fonts/FreeSansBold.ttf`). FreeFont is GPLv3 with the font exception: a document or app that embeds it does
