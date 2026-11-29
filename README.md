@@ -9,6 +9,7 @@ Android TV boxes and projectors, and ordinary phones.
 | [**minicall**](minicall/) | Video calls between devices, to web browsers and to SIP apps, answered by themselves for known callers |
 | [**minisshd**](minisshd/) | A persistent SSH server for devices that would otherwise need a USB cable for a shell |
 | [**minicam**](minicam/) | The live view of the cameras of a Tapo account, one at a time with zoom, over the Tapo cloud: no LAN access, no camera password |
+| [**minimirror**](minimirror/) | The picture of an attached USB camera on the whole screen, as a mirror: no sound, in the camera's best fluid resolution |
 | [**minicaptive**](minicaptive/) | Stays online in hotel and hospital WLANs: passes captive portals (WISPr, forms, JavaScript) by itself |
 | [**miniha**](miniha/) | A Home Assistant compatible hub in one static binary: MQTT discovery, automations, dashboards, HA REST and WebSocket APIs; runs on a Pi Zero 2 or a rooted Echo Show |
 
@@ -23,7 +24,7 @@ Android TV boxes and projectors, and ordinary phones.
 Every change on `main` is built and published under
 [Releases](https://github.com/probonopd/miniapps/releases): one APK per app and processor, `armeabi-v7a` (32-bit
 ARM, e.g. the Echo Show and most TV boxes), `arm64-v8a` (64-bit ARM, current phones) and `x86_64` (Intel);
-minicaptive and minicam have no native code and run on all. miniha is not an APK but a static binary per OS and processor
+minicaptive, minicam and minimirror have no native code and run on all. miniha is not an APK but a static binary per OS and processor
 (Linux, FreeBSD, OpenBSD; the Linux ones also run on Android from a root shell).
 
 To keep them up to date, use [Obtainium](https://github.com/ImranR98/Obtainium): add
