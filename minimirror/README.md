@@ -31,8 +31,14 @@ The picture of the camera on the whole screen, like a mirror, on a TV box with a
     phones or the Echo Show, where Android's settings remain). A small helper program (`helper/v4l2ctl.c`, static,
     built with zig per processor) reads and sets them while the camera streams. With several cameras attached, it
     takes the device node that is streaming, so it never changes another camera's settings.
-- **Several cameras:** an attached camera is preferred; Android counts the cameras of some drivers only at boot
-  (the X96mini: a second USB camera appears after a restart).
+- **Two cameras: picture in picture, if wanted.** With a second camera attached, "Bild im Bild" (off by default)
+  shows it small in a corner (a quarter of the screen's width, framed) over the first; Left/Right or OK step through
+  off and the four corners. "Kameras tauschen" swaps the big and the small picture; with the small picture off,
+  "Andere Kamera" shows the other camera instead. The small one asks its camera for the smallest
+  fluid size at least as wide as it is shown, so that it costs little. The big one starts first and the small one
+  only after the big one's driver settings were looked up, so that each finds its own device node while only it
+  streams; the settings in the menu are the big picture's camera's (swap to change the other's). Android counts
+  the cameras of some drivers only at boot (the X96mini: a second USB camera appears after a restart).
 - **A stalled picture** (another USB camera plugged in or out can make the camera driver stop the one on the
   screen without telling the app) is noticed after 4 s without a frame, and the camera is opened again.
 - **Language:** every text on the screen is German when Android is set to German, English otherwise.
@@ -51,5 +57,8 @@ sh test.sh    # host tests: size and frame rate, placement, the helper's protoco
   core. In a dim
   room the camera lowers its frame rate by itself for a longer exposure (about 24 per second at 1080p) while
   "Exposure, Auto Priority" is on.
+- Two cameras on the X96mini (C920 and LifeCam HD-3000): both open at once with the HAL1 driver, the big one at
+  1920x1080, the small one at 320x240; both are decoded by the one hardware MJPEG decoder. A long manual exposure
+  time limits a camera's frame rate (1046, about 105 ms, gives at most 9.5 frames per second).
 - Recording: the capture session takes a list of target surfaces, so a MediaRecorder's or MediaCodec's input
   surface can join the screen's without a copy.

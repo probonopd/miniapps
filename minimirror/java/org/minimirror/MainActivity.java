@@ -10,50 +10,49 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Matrix;
-import android.graphics.SurfaceTexture;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraAccessException;
-import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
-import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
-import android.hardware.camera2.CaptureRequest;
-import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.util.Log;
-import android.util.Range;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.Surface;
-import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.miniapps.ui.ListPanel;
 import org.miniapps.ui.Ui;
 
 /**
- * The picture of the attached camera on the whole screen, as in a mirror: nothing else. The frames go from the
- * camera straight into a TextureView, so the GPU scales and turns them and no frame passes through the app; there is
- * no sound. OK on the remote, or a tap, opens minitv's channel list with the settings.
+ * The picture of the attached camera on the whole screen, as in a mirror, and with a second camera attached the
+ * other one small in a corner (picture in picture). No sound. OK on the remote, or a tap, opens minitv's channel
+ * list with the settings.
  */
-public final class MainActivity extends Activity implements TextureView.SurfaceTextureListener {
+public final class MainActivity extends Activity implements CameraView.Host {
 	private static final String TAG = "minimirror";
 	private static final int PERMISSION_REQUEST = 1;
 	private static final long LIST_CLOSE_MS = 15000;
 	private static final String PREF_MIRRORED = "mirrored";
 	private static final String PREF_SIZE = "size";
-	/** No frame for this long while the picture should run: the camera stack lost the camera without a word. */
-	private static final long STALL_MS = 4000;
+	private static final String PREF_MAIN = "camera.main";
+	/** The corner of the picture in the picture, an index into CORNERS; -1, the default, is off. */
+	private static final String PREF_PIP = "pip";
+	private static final int[] CORNERS = {Gravity.BOTTOM | Gravity.END, Gravity.BOTTOM | Gravity.START,
+			Gravity.TOP | Gravity.START, Gravity.TOP | Gravity.END};
+	/** The picture in the picture is this part of the screen's width. */
+	private static final int PIP_PART = 4;
 	/** Values an integer setting's own list offers, spread over its range. */
 	private static final int CHOICES = 11;
 
@@ -61,52 +60,25 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	private final Runnable closeList = this::closeList;
 	private SharedPreferences prefs;
 	private CameraManager cameras;
-	private TextureView view;
-	private TextView message;
+	private CameraView big;
+	private CameraView pip;
 	private ListPanel list;
 	// The open list page: the main page (both null), the sizes, or the values of one setting.
 	private List<Picture.Size> sizePage;
 	private Control valuePage;
 	private List<Integer> values;
-	// The settings on the main page, in its order after the two fixed rows.
+	// The settings on the main page, in its order after the fixed rows.
 	private List<Control> rows = Collections.emptyList();
+	private int fixedRows;
 	private int mainCursor;
-	private CameraSettings settings;
 	private boolean started;
-
-	// The camera in use; all of it on the main thread, where its callbacks arrive too.
-	private String cameraId;
-	private CameraDevice camera;
-	// Asked for and not answered yet: a second openCamera would evict the first, and each eviction makes the camera
-	// available again, which would open it again, round and round.
-	private boolean opening;
-	private CameraCaptureSession session;
-	private List<Picture.Size> sizes = Collections.emptyList();
-	private int[][] fpsRanges;
-	private Picture.Size size;
-	private int rotation;
-	private CameraControls androidControls;
-	private CaptureRequest.Builder request;
-	private long lastFrame;
-	private final Runnable watchdog = new Runnable() {
-		@Override
-		public void run() {
-			// A USB camera plugged in or out can make the camera driver stop the one on the screen without telling.
-			if (session != null && SystemClock.uptimeMillis() - lastFrame > STALL_MS) {
-				Log.i(TAG, "no frame for " + STALL_MS + " ms: opening the camera again");
-				restart();
-				return;
-			}
-			main.postDelayed(this, STALL_MS / 2);
-		}
-	};
 
 	private final CameraManager.AvailabilityCallback availability = new CameraManager.AvailabilityCallback() {
 		@Override
 		public void onCameraAvailable(String id) {
 			// Plugged in, or released by the app that held it (minicall during a call).
-			if (started && camera == null && !opening) {
-				open();
+			if (started) {
+				startCameras();
 			}
 		}
 	};
@@ -117,38 +89,25 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		prefs = getPreferences(Context.MODE_PRIVATE);
 		cameras = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-		settings = new CameraSettings(getApplicationInfo().nativeLibraryDir + "/libv4l2ctl.so", prefs, main,
-				new CameraSettings.Listener() {
-					@Override
-					public void changed() {
-						if (list.isOpen()) {
-							refreshList();
-						}
-					}
-
-					@Override
-					public void requestChanged() {
-						repeat();
-					}
-
-					@Override
-					public void failed(String why) {
-						Log.i(TAG, why);
-						say(why);
-						main.postDelayed(() -> say(""), STALL_MS);
-					}
-				});
+		String helper = getApplicationInfo().nativeLibraryDir + "/libv4l2ctl.so";
 		FrameLayout screen = new FrameLayout(this);
 		screen.setBackgroundColor(Ui.BLACK);
-		view = new TextureView(this);
-		view.setSurfaceTextureListener(this);
-		screen.addView(view);
-		message = Ui.text(this, 28);
-		message.setGravity(Gravity.CENTER);
-		screen.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-				ViewGroup.LayoutParams.MATCH_PARENT));
+		big = new CameraView(this, cameras, main, helper, prefs, 28, this);
+		screen.addView(big);
+		pip = new CameraView(this, cameras, main, helper, prefs, 14, this);
+		// A thin frame sets the small picture apart from the big one.
+		GradientDrawable frame = new GradientDrawable();
+		frame.setStroke(2, Ui.TEXT_DIM);
+		pip.setForeground(frame);
+		pip.setVisibility(View.GONE);
+		DisplayMetrics screenSize = getResources().getDisplayMetrics();
+		int pipWidth = screenSize.widthPixels / PIP_PART;
+		FrameLayout.LayoutParams pipParams = new FrameLayout.LayoutParams(pipWidth, pipWidth * 9 / 16);
+		int gap = Math.round(Ui.gap(screenSize.widthPixels, screenSize.heightPixels));
+		pipParams.setMargins(gap, gap, gap, gap);
+		screen.addView(pip, pipParams);
 		list = new ListPanel(this, this::chosen);
-		screen.addView(list, new FrameLayout.LayoutParams(getResources().getDisplayMetrics().widthPixels * 2 / 5,
+		screen.addView(list, new FrameLayout.LayoutParams(screenSize.widthPixels * 2 / 5,
 				ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
 		screen.setOnClickListener(v -> {
 			if (list.isOpen()) {
@@ -170,7 +129,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 		hideBars();
 		cameras.registerAvailabilityCallback(availability, main);
 		if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-			open();
+			startCameras();
 		} else {
 			requestPermissions(new String[] {Manifest.permission.CAMERA}, PERMISSION_REQUEST);
 		}
@@ -185,18 +144,21 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 
 	@Override
 	protected void onDestroy() {
-		settings.destroy();
+		big.settings().destroy();
+		pip.settings().destroy();
 		super.onDestroy();
 	}
 
 	@Override
 	protected void onStop() {
 		super.onStop();
-		// The camera is free for other apps (a call) as soon as the mirror is not on the screen.
+		// The cameras are free for other apps (a call) as soon as the mirror is not on the screen.
 		started = false;
 		cameras.unregisterAvailabilityCallback(availability);
 		main.removeCallbacksAndMessages(null);
-		close();
+		big.stop();
+		pip.stop();
+		pip.setVisibility(View.GONE);
 	}
 
 	@Override
@@ -205,254 +167,185 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 			return;
 		}
 		if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-			open();
+			startCameras();
 		} else {
-			say(Ui.word("minimirror darf die Kamera nicht benutzen", "minimirror may not use the camera"));
+			big.say(Ui.word("minimirror darf die Kamera nicht benutzen", "minimirror may not use the camera"));
 		}
 	}
 
-	// -- camera
+	// -- cameras
 
-	/** The camera to show: an attached (USB) one before the device's own, as that is why it was plugged in. */
-	private String pickCamera() throws CameraAccessException {
+	private List<String> cameraIds() {
+		try {
+			return Arrays.asList(cameras.getCameraIdList());
+		} catch (CameraAccessException e) {
+			Log.i(TAG, "camera list: " + e);
+			return Collections.emptyList();
+		}
+	}
+
+	/** The camera for the whole screen: the one chosen last, else an attached (USB) one, else the front camera. */
+	private String pickMain(List<String> ids) {
+		String chosen = prefs.getString(PREF_MAIN, null);
+		if (ids.contains(chosen)) {
+			return chosen;
+		}
 		String first = null;
-		for (String id : cameras.getCameraIdList()) {
-			Integer facing = cameras.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-			if (facing != null && facing == CameraCharacteristics.LENS_FACING_EXTERNAL) {
-				return id;
-			}
-			if (first == null || (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT)) {
-				first = id;
+		for (String id : ids) {
+			try {
+				Integer facing = cameras.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+				if (facing != null && facing == CameraCharacteristics.LENS_FACING_EXTERNAL) {
+					return id;
+				}
+				if (first == null || (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT)) {
+					first = id;
+				}
+			} catch (CameraAccessException | IllegalArgumentException e) {
+				Log.i(TAG, "camera " + id + ": " + e);
 			}
 		}
 		return first;
 	}
 
-	private void open() {
-		if (camera != null || opening || checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+	/** The next camera after {@code id}. */
+	private static String other(List<String> ids, String id) {
+		return ids.get((ids.indexOf(id) + 1) % ids.size());
+	}
+
+	/** The camera for the small picture, when it is on: the next one after the big one's. */
+	private String pickPip(List<String> ids, String bigId) {
+		return ids.size() < 2 || pipCorner() < 0 ? null : other(ids, bigId);
+	}
+
+	/**
+	 * Shows the cameras as they should be: the big one first; the small one only after the big one's settings were
+	 * looked for (see settled), so that each finds its own device node while only it streams.
+	 */
+	private void startCameras() {
+		if (!started || checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
 			return;
 		}
-		try {
-			cameraId = pickCamera();
-			if (cameraId == null) {
-				say(Ui.word("Keine Kamera angeschlossen", "No camera attached"));
-				return;
-			}
-			CameraCharacteristics c = cameras.getCameraCharacteristics(cameraId);
-			androidControls = new CameraControls(c);
-			StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-			List<Picture.Size> offered = new ArrayList<>();
-			for (android.util.Size s : map.getOutputSizes(SurfaceTexture.class)) {
-				offered.add(new Picture.Size(s.getWidth(), s.getHeight(),
-						Picture.fps(map.getOutputMinFrameDuration(SurfaceTexture.class, s))));
-			}
-			sizes = Picture.sorted(offered);
-			Range<Integer>[] ranges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
-			fpsRanges = new int[ranges == null ? 0 : ranges.length][];
-			for (int i = 0; i < fpsRanges.length; i++) {
-				fpsRanges[i] = new int[] {ranges[i].getLower(), ranges[i].getUpper()};
-			}
-			Integer sensor = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
-			Integer facing = c.get(CameraCharacteristics.LENS_FACING);
-			rotation = Picture.rotation(sensor == null ? 0 : sensor, displayDegrees(),
-					facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT);
-			say(Ui.word("Kamera wird geöffnet ...", "Opening the camera ..."));
-			opening = true;
-			cameras.openCamera(cameraId, new CameraDevice.StateCallback() {
-				@Override
-				public void onOpened(CameraDevice device) {
-					opening = false;
-					if (!started) {
-						device.close();
-						return;
-					}
-					camera = device;
-					startPicture();
-				}
-
-				@Override
-				public void onDisconnected(CameraDevice device) {
-					// Unplugged, or taken by an app with a higher priority; availability brings it back.
-					lost(device, Ui.word("Kamera getrennt", "Camera disconnected"));
-				}
-
-				@Override
-				public void onError(CameraDevice device, int error) {
-					Log.i(TAG, "camera error " + error);
-					boolean busy = error == ERROR_CAMERA_IN_USE || error == ERROR_MAX_CAMERAS_IN_USE;
-					lost(device, busy ? Ui.word("Die Kamera wird von einer anderen App benutzt",
-							"Another app is using the camera") : Ui.word("Kamerafehler " + error, "Camera error " + error));
-				}
-			}, main);
-		} catch (CameraAccessException | IllegalArgumentException e) {
-			opening = false;
-			Log.i(TAG, "open: " + e);
-			say(Ui.word("Kamera nicht verfügbar:\n", "Camera not available:\n") + e.getMessage());
-		}
-	}
-
-	private void lost(CameraDevice device, String why) {
-		opening = false;
-		device.close();
-		if (device == camera) {
-			camera = null;
-			session = null;
-		}
-		say(why);
-	}
-
-	private void close() {
-		main.removeCallbacks(watchdog);
-		settings.stop();
-		request = null;
-		if (session != null) {
-			session.close();
-			session = null;
-		}
-		if (camera != null) {
-			camera.close();
-			camera = null;
-		}
-	}
-
-	// SessionConfiguration came with Android 9; this one is there from Android 7 on.
-	@SuppressWarnings("deprecation")
-	private static void createSession(CameraDevice device, List<Surface> targets,
-			CameraCaptureSession.StateCallback callback, Handler handler) throws CameraAccessException {
-		device.createCaptureSession(targets, callback, handler);
-	}
-
-	/** Starts the frames once both the camera and the view's surface are there; each calls it when it is ready. */
-	private void startPicture() {
-		SurfaceTexture texture = view.getSurfaceTexture();
-		if (camera == null || texture == null) {
+		List<String> ids = cameraIds();
+		String bigId = pickMain(ids);
+		if (bigId == null) {
+			big.stop();
+			pip.stop();
+			pip.setVisibility(View.GONE);
+			big.say(Ui.word("Keine Kamera angeschlossen", "No camera attached"));
 			return;
 		}
-		size = Picture.best(sizes, prefs.getString(PREF_SIZE, null));
-		texture.setDefaultBufferSize(size.width, size.height);
-		place();
-		Surface surface = new Surface(texture);
-		// A list of targets, so that a recorder's surface can join the screen's later.
-		List<Surface> targets = Collections.singletonList(surface);
-		CameraDevice device = camera;
-		try {
-			createSession(device, targets, new CameraCaptureSession.StateCallback() {
-				@Override
-				public void onConfigured(CameraCaptureSession s) {
-					if (device != camera) {
-						s.close();
-						return;
-					}
-					session = s;
-					try {
-						request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-						for (Surface t : targets) {
-							request.addTarget(t);
-						}
-						int[] fps = Picture.fpsRange(fpsRanges, size.fps);
-						if (fps != null) {
-							request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps[0], fps[1]));
-						}
-						Log.i(TAG, "showing " + size + (fps == null ? "" : ", range " + fps[0] + "-" + fps[1]));
-						say("");
-						// Puts the saved settings into the request and starts it (requestChanged).
-						settings.started(cameraId, androidControls);
-						lastFrame = SystemClock.uptimeMillis();
-						main.removeCallbacks(watchdog);
-						main.postDelayed(watchdog, STALL_MS / 2);
-					} catch (CameraAccessException | IllegalStateException e) {
-						Log.i(TAG, "request: " + e);
-						say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
-					}
-				}
-
-				@Override
-				public void onConfigureFailed(CameraCaptureSession s) {
-					say(Ui.word("Die Kamera liefert " + size.key() + " nicht", "The camera does not deliver " + size.key()));
-				}
-			}, main);
-		} catch (CameraAccessException | IllegalStateException e) {
-			Log.i(TAG, "session: " + e);
-			say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
+		big.show(bigId);
+		big.open();
+		String pipId = pickPip(ids, bigId);
+		if (pipId == null) {
+			pip.stop();
+			pip.setVisibility(View.GONE);
+		} else if (pip.active()) {
+			pip.open();
 		}
 	}
 
-	/** (Re)starts the screen's repeating request with the current settings of Android's camera stack. */
-	private void repeat() {
-		if (session == null || request == null) {
+	private void startPip() {
+		String pipId = pickPip(cameraIds(), big.cameraId());
+		if (pipId == null || !started) {
 			return;
 		}
-		settings.android().apply(request);
-		try {
-			session.setRepeatingRequest(request.build(), null, main);
-		} catch (CameraAccessException | IllegalStateException e) {
-			Log.i(TAG, "request: " + e);
-			say(Ui.word("Kamerafehler: ", "Camera error: ") + e.getMessage());
+		FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) pip.getLayoutParams();
+		params.gravity = CORNERS[pipCorner()];
+		pip.setLayoutParams(params);
+		pip.setVisibility(View.VISIBLE);
+		pip.show(pipId);
+	}
+
+	private int pipCorner() {
+		// Off unless asked for: a second camera may be attached for another purpose (a call).
+		return prefs.getInt(PREF_PIP, -1);
+	}
+
+	/** The small picture becomes the big one and the other way round; without it, the other camera is shown. */
+	private void swap() {
+		List<String> ids = cameraIds();
+		if (ids.size() < 2 || big.cameraId() == null) {
+			return;
+		}
+		prefs.edit().putString(PREF_MAIN, other(ids, big.cameraId())).remove(PREF_SIZE).apply();
+		pip.stop();
+		big.stop();
+		startCameras();
+	}
+
+	@Override
+	public boolean mirrored() {
+		return prefs.getBoolean(PREF_MIRRORED, true);
+	}
+
+	@Override
+	public Picture.Size size(CameraView view, List<Picture.Size> sizes) {
+		return view == big ? Picture.best(sizes, prefs.getString(PREF_SIZE, null))
+				: Picture.small(sizes, pip.getWidth());
+	}
+
+	@Override
+	public void changed(CameraView view) {
+		if (view == big && list.isOpen()) {
+			refreshList();
 		}
 	}
 
-	/** Restarts the frames with the current settings, as after choosing another size. */
-	private void restart() {
-		close();
-		open();
+	@Override
+	public void settled(CameraView view) {
+		if (view == big && !pip.active()) {
+			startPip();
+		}
 	}
 
-	// Activity.getDisplay() came with Android 11.
-	@SuppressWarnings("deprecation")
-	private int displayDegrees() {
-		switch (getWindowManager().getDefaultDisplay().getRotation()) {
-		case Surface.ROTATION_90:
-			return 90;
-		case Surface.ROTATION_180:
-			return 180;
-		case Surface.ROTATION_270:
-			return 270;
+	@Override
+	public Set<String> claimed(CameraView view) {
+		Set<String> out = new HashSet<>();
+		CameraView other = view == big ? pip : big;
+		if (other.active() && other.settings().devicePath() != null) {
+			out.add(other.settings().devicePath());
+		}
+		return out;
+	}
+
+	/** The name of the camera on the whole screen, as its driver gives it, or Android's number for it. */
+	private String bigName() {
+		String name = big.settings().deviceName();
+		return name != null ? name : Ui.word("Kamera ", "Camera ") + big.cameraId();
+	}
+
+	private static String corner(int index) {
+		switch (index) {
+		case 0:
+			return Ui.word("unten rechts", "bottom right");
+		case 1:
+			return Ui.word("unten links", "bottom left");
+		case 2:
+			return Ui.word("oben links", "top left");
+		case 3:
+			return Ui.word("oben rechts", "top right");
 		default:
-			return 0;
+			return Ui.word("aus", "off");
 		}
 	}
 
-	/** Upright, in its own proportions, as large as the screen holds it, and turned around like a mirror if wanted. */
-	private void place() {
-		int w = view.getWidth();
-		int h = view.getHeight();
-		if (size == null || w == 0 || h == 0) {
-			return;
+	/** Off, then each corner in turn. */
+	private void nextCorner(int direction) {
+		int now = pipCorner();
+		int next = (now + 1 + direction + CORNERS.length + 1) % (CORNERS.length + 1) - 1;
+		prefs.edit().putInt(PREF_PIP, next).apply();
+		if (next < 0) {
+			pip.stop();
+			pip.setVisibility(View.GONE);
+		} else if (pip.active()) {
+			FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) pip.getLayoutParams();
+			params.gravity = CORNERS[next];
+			pip.setLayoutParams(params);
+		} else {
+			startPip();
 		}
-		float[] f = Picture.fit(w, h, size.width, size.height, rotation);
-		Matrix m = new Matrix();
-		m.postScale(f[0], f[1], w / 2f, h / 2f);
-		m.postRotate(rotation, w / 2f, h / 2f);
-		if (prefs.getBoolean(PREF_MIRRORED, true)) {
-			m.postScale(-1, 1, w / 2f, h / 2f);
-		}
-		view.setTransform(m);
-	}
-
-	private void say(String text) {
-		message.setText(text);
-		message.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
-	}
-
-	@Override
-	public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-		startPicture();
-	}
-
-	@Override
-	public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
-		place();
-	}
-
-	@Override
-	public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-		close();
-		return true;
-	}
-
-	@Override
-	public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-		lastFrame = SystemClock.uptimeMillis();
+		refreshList();
 	}
 
 	// -- menu
@@ -467,7 +360,8 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	}
 
 	/**
-	 * The rows of the page that is open: mirroring and resolution, then every setting with its value, then a reset;
+	 * The rows of the page that is open: mirroring, resolution, the picture in the picture and swapping when there
+	 * are two cameras, then every setting of the big picture's camera with its value, then a reset;
 	 * or the sizes; or the values of one setting.
 	 */
 	private void refreshList() {
@@ -491,9 +385,23 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 			texts.add(prefs.getBoolean(PREF_MIRRORED, true) ? Ui.word("Spiegelbild: an", "Mirrored: on")
 					: Ui.word("Spiegelbild: aus", "Mirrored: off"));
 			details.add(null);
+			Picture.Size size = big.size();
 			texts.add(Ui.word("Auflösung: ", "Resolution: ") + (size == null ? "-" : size.width + " x " + size.height));
 			details.add(null);
-			rows = settings.controls();
+			fixedRows = 2;
+			if (cameraIds().size() > 1) {
+				texts.add(Ui.word("Bild im Bild: ", "Picture in picture: ") + corner(pipCorner()));
+				details.add(Ui.word("Links/Rechts ändert", "Left/Right changes"));
+				texts.add(pipCorner() < 0 ? Ui.word("Andere Kamera", "Other camera")
+						: Ui.word("Kameras tauschen", "Swap cameras"));
+				details.add(null);
+				fixedRows = 4;
+			}
+			rows = big.settings().controls();
+			if (!rows.isEmpty()) {
+				// The settings below are the big picture's camera's.
+				details.set(1, bigName());
+			}
 			for (Control c : rows) {
 				String value = Names.value(c, c.value);
 				texts.add(Names.of(c) + (value.isEmpty() ? "" : ": " + value));
@@ -527,12 +435,12 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 	}
 
 	private void showSizes() {
-		if (sizes.isEmpty()) {
+		if (big.sizes().isEmpty()) {
 			return;
 		}
 		mainCursor = list.cursor();
-		sizePage = sizes;
-		refreshList(Math.max(0, sizes.indexOf(size)));
+		sizePage = big.sizes();
+		refreshList(Math.max(0, sizePage.indexOf(big.size())));
 		keepListOpen();
 	}
 
@@ -550,7 +458,7 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 
 	/** The setting on the main page's row {@code index}, or null for the fixed rows and the reset. */
 	private Control rowControl(int index) {
-		int i = index - 2;
+		int i = index - fixedRows;
 		return sizePage == null && valuePage == null && i >= 0 && i < rows.size() ? rows.get(i) : null;
 	}
 
@@ -558,31 +466,37 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 		if (sizePage != null) {
 			prefs.edit().putString(PREF_SIZE, sizePage.get(index).key()).apply();
 			closeList();
-			restart();
+			big.restart();
 			return;
 		}
 		if (valuePage != null) {
-			settings.set(valuePage, values.get(index));
+			big.settings().set(valuePage, values.get(index));
 			showMenu();
 			return;
 		}
 		if (index == 0) {
 			prefs.edit().putBoolean(PREF_MIRRORED, !prefs.getBoolean(PREF_MIRRORED, true)).apply();
-			place();
+			big.place();
+			pip.place();
 			refreshList();
 		} else if (index == 1) {
 			showSizes();
-		} else if (index == rows.size() + 2) {
-			settings.reset();
+		} else if (fixedRows > 2 && index == 2) {
+			nextCorner(1);
+		} else if (fixedRows > 2 && index == 3) {
+			closeList();
+			swap();
+		} else if (index == rows.size() + fixedRows) {
+			big.settings().reset();
 		} else {
 			Control c = rowControl(index);
 			if (c.readOnly()) {
 				return;
 			}
 			if (c.type == Control.BUTTON) {
-				settings.set(c, 1);
+				big.settings().set(c, 1);
 			} else if (c.type == Control.BOOLEAN) {
-				settings.set(c, c.next(1));
+				big.settings().set(c, c.next(1));
 			} else {
 				showValues(c);
 			}
@@ -591,13 +505,17 @@ public final class MainActivity extends Activity implements TextureView.SurfaceT
 
 	/** Left or Right on a setting of the main page changes it in place. */
 	private boolean adjust(int direction) {
+		if (sizePage == null && valuePage == null && fixedRows > 2 && list.cursor() == 2) {
+			nextCorner(direction);
+			return true;
+		}
 		Control c = rowControl(list.cursor());
 		if (c == null || c.readOnly() || c.type == Control.BUTTON) {
 			return false;
 		}
 		int v = c.next(direction);
 		if (v != c.value) {
-			settings.set(c, v);
+			big.settings().set(c, v);
 		}
 		return true;
 	}

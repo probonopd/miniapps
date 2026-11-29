@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.miniapps.ui.Ui;
@@ -30,6 +31,12 @@ final class CameraSettings {
 		void requestChanged();
 
 		void failed(String why);
+
+		/** The driver's settings were looked for (found or not): the next camera may start. */
+		void settled();
+
+		/** The device nodes other cameras on the screen use. */
+		Set<String> claimed();
 	}
 
 	private static final String TAG = "minimirror";
@@ -111,11 +118,22 @@ final class CameraSettings {
 		worker.shutdown();
 	}
 
+	/** The device node of this camera's driver settings, or null. */
+	String devicePath() {
+		return device == null ? null : device.path;
+	}
+
+	/** The camera's name as its driver gives it, or null. */
+	String deviceName() {
+		return device == null ? null : device.card;
+	}
+
 	/**
-	 * Which device node is the camera on the screen: the one that streams now, or the only one there is. With
-	 * several and none (or more than one) streaming, no driver settings: better none than another camera's.
+	 * Which device node is this camera: the one that streams now and no other camera on the screen uses, or the
+	 * only one there is. Otherwise no driver settings: better none than another camera's.
 	 */
 	private void find() {
+		Set<String> claimed = listener.claimed();
 		worker.execute(() -> {
 			try {
 				if (v4l2 == null) {
@@ -124,13 +142,21 @@ final class CameraSettings {
 				List<V4l2.Device> all = v4l2.find();
 				List<V4l2.Device> busy = new ArrayList<>();
 				for (V4l2.Device d : all) {
-					if (d.busy) {
+					if (d.busy && !claimed.contains(d.path)) {
 						busy.add(d);
 					}
 				}
-				V4l2.Device d = busy.size() == 1 ? busy.get(0) : all.size() == 1 ? all.get(0) : null;
+				List<V4l2.Device> unclaimed = new ArrayList<>();
+				for (V4l2.Device d : all) {
+					if (!claimed.contains(d.path)) {
+						unclaimed.add(d);
+					}
+				}
+				// Some drivers do not refuse a format while streaming: then only a single camera left is certain.
+				V4l2.Device d = busy.size() == 1 ? busy.get(0) : unclaimed.size() == 1 ? unclaimed.get(0) : null;
 				if (d == null) {
 					Log.i(TAG, all.size() + " camera devices, " + busy.size() + " streaming: no driver settings");
+					main.post(listener::settled);
 					return;
 				}
 				List<Control> controls = v4l2.list(d);
@@ -152,9 +178,11 @@ final class CameraSettings {
 						driver = now;
 						listener.changed();
 					}
+					listener.settled();
 				});
 			} catch (IOException | RuntimeException e) {
 				Log.i(TAG, "driver settings: " + e);
+				main.post(listener::settled);
 			}
 		});
 	}

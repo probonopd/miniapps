@@ -85,6 +85,20 @@ public final class Picture {
 	}
 
 	/**
+	 * For a small picture {@code width} pixels wide: the smallest fluid size at least that wide, so that the camera
+	 * and the decoder do no more work than the picture shows; the best size when none is wide enough.
+	 */
+	public static Size small(List<Size> sizes, int width) {
+		Size out = null;
+		for (Size s : sorted(sizes)) {
+			if (s.width >= width && s.fps >= FLUID_FPS) {
+				out = s;
+			}
+		}
+		return out != null ? out : best(sizes, null);
+	}
+
+	/**
 	 * The frame rate range to ask for, as {lower, upper}, out of the camera's {@code ranges}: the highest upper
 	 * end that the size reaches, and of those the highest lower end, so that the exposure does not drop the frame
 	 * rate in a dim room more than it must.

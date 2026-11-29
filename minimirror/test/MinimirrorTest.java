@@ -34,6 +34,9 @@ public final class MinimirrorTest {
 		check(Picture.best(c920, "800x600").width == 1920, "an unknown chosen size falls back to the best");
 		check(Picture.best(Collections.singletonList(new Picture.Size(2304, 1536, 2)), null).width == 2304,
 				"no fluid size: the largest");
+		check(Picture.small(c920, 320).width == 640, "small picture: the smallest fluid size wide enough");
+		check(Picture.small(c920, 1000).width == 1280, "small picture on a larger screen");
+		check(Picture.small(c920, 4000).width == 1920, "none wide enough: the best size");
 		List<Picture.Size> sorted = Picture.sorted(c920);
 		check(sorted.get(0).width == 2304 && sorted.get(1).fps == 30 && sorted.get(2).fps == 15,
 				"menu order: pixels, then frames");
