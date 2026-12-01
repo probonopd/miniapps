@@ -39,7 +39,9 @@ rm -f "$BEEP" "$QUIT_REQUEST"; mknod "$BEEP" p
 ) &
 
 # audioserver refuses recording clients from the adbd domain this service runs in.
-CLASSPATH=/system/framework/micpipe.jar runcon u:r:su:s0 app_process /system/bin MicPipe "$BEEP" \
+# Source 6 (Amazon's echo cancellation and beamforming) while the display is on, the plain microphone (1) while
+# the Echo sleeps: nothing plays then, and the processing would cost audioserver about 13 % of the CPU.
+CLASSPATH=/system/framework/micpipe.jar runcon u:r:su:s0 app_process /system/bin MicPipe "$BEEP" 6 1 \
     | /system/bin/pryonwake "$MANIFEST" "$CAPTURE" 7 \
     | while read -r word kind delay; do
         case "$kind" in

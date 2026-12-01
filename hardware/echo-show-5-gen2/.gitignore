@@ -22,5 +22,6 @@ wlan-logs/
 tools/echocap
 tools/pryonwake
 tools/micpipe.jar
+blescan/blescan.jar
 *.o
 __pycache__/

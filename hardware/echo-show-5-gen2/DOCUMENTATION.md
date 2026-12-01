@@ -371,9 +371,24 @@ Settings:
 - captive-portal probing off (`captive_portal_mode=0`), app-error reporting off
   (`send_action_app_error=0`).
 - advertising ID zeroed, `limit_ad_tracking=1` (Fire OS may ignore it).
-- Bluetooth off, via `service call bluetooth_manager 8` (`svc` has no bluetooth
-  command here and `bluetooth_on=0` alone left the radio on). Persists across
-  reboot.
+- Bluetooth: the radio was found on again on 2026-12-01 (`bluetooth_on=1`,
+  "Enabled by system boot"), and it now stays on: [`blescan/`](blescan/) receives
+  BLE advertisements with it and keeps a week of them, without full addresses,
+  for minible. Nothing is paired. Android 7 scans actively (a scan request to
+  every device that offers a scan response: about 17 per second here, from a
+  random address); `scripts/passive-ble.sh` makes a copy of the Bluetooth
+  stack with two bytes patched (in `BTM_BleSetScanParams`, so that the stack's
+  own state says passive too) so that it only listens. The copy lives in
+  `/data/minible` and `passivebt` bind-mounts it over the original at every
+  boot; `/system` keeps Amazon's original. Checked with the HCI log: scan type passive, no
+  scan responses in 167 s, and every device still reported. Patching only the
+  HCI command instead made the stack wait for scan responses that never came,
+  and every connectable device vanished. Right after Bluetooth starts the stack
+  scans actively for a moment, through another path. `--revert` undoes it.
+  Everything about it: [BLE.md](BLE.md).
+  To switch it off: `privacy-hardening.sh --disable-bluetooth`, which runs
+  `service call bluetooth_manager 8` (`svc` has no bluetooth
+  command here and `bluetooth_on=0` alone leaves the radio on).
 
 Telemetry/diagnostics packages disabled: `com.amazon.client.metrics`,
 `com.amazon.device.metrics`, `com.amazon.device.logmanager`,
@@ -384,7 +399,10 @@ Telemetry/diagnostics packages disabled: `com.amazon.client.metrics`,
 `com.amazon.wifilocker`, `com.amazon.wifi.sync`,
 `com.amazon.whisperjoin.middleware`, `com.amazon.device.smarthome.ota`,
 `com.amazon.device.rdmapplication`, `com.fireos.usagestats.proxy`,
-`com.fireos.arcus.proxy`, `com.amazon.knight.hds`.
+`com.fireos.arcus.proxy`, `com.amazon.knight.hds`, `com.amazon.alarms`.
+
+`com.amazon.alarms` is Alexa's alarm clock, timers and reminders (services `AlarmService`, `AlertEventService`,
+`VolumeChangeService`); it ran all the time and nothing here uses it (disabled 2026-12-01).
 
 `com.amazon.knight.hds` is the Human Detection Service: it kept the camera open all the
 time and ran a neural network on the frames. Disabling it took the wall power from 4.8 W to
@@ -396,9 +414,96 @@ Deliberately **not** disabled:
 - **camera** (`com.android.camera2` / `cameraserver`) - user-installed video
   conferencing must work. `--disable-camera` turns it off if ever wanted.
 - **avahi-daemon / mdnsd** - local discovery features must keep working.
-- Bluetooth stack (radio is switched off; the service is kept).
+- Bluetooth stack and radio (BLE reception, see above).
+
+## 10a. Power and CPU: wake word and Amazon's speech engine (2026-11-29)
+
+Measured with a wall power meter, the Amazon launcher's clock on the screen, CPU from per-process CPU time over 30 s
+(100 % = all four cores):
+
+| State | Wall power | CPU busy | Biggest users |
+|---|---|---|---|
+| Wake word (`pryonwake`) and `amazon.speech.sim` running | 1.9 W | 42-45 % | `amazon.speech.sim` 15 %, `audioserver` 12 %, `pryonwake` 10 % |
+| `pryonwake` stopped | 1.6 W | 23 % | `amazon.speech.sim` 15 % |
+| `pryonwake` stopped, `amazon.speech.sim` off | **1.0 W** | 5 % | none above 1 % |
+
+- **`pryonwake`** (the hands-free "Alexa" detector, section 12 and MIC-AND-HOTWORD.md) costs itself about 10 % and
+  makes `audioserver` record the microphones all the time (another 11 %): 0.3 W together.
+- **`amazon.speech.sim`** (Amazon's speech engine, the Alexa app) used about 15 % whether `pryonwake` ran or not:
+  minitv's voice control does not use it. Off, it saved another 0.6 W.
+- **The load average of 7 to 9** is not load: seven MediaTek kernel threads sleep uninterruptibly all the time
+  (`hang_detect`, `display_esd_check`, `display_idle_detect`, `dynamic_boost`, `GCPU`, `kworker/1:1H`,
+  `ion_history`) and each counts as 1 in the load average while using almost no CPU.
+
+**Current state (kept for now on the owner's decision):** both are off. Hands-free voice control of minitv does not
+work in this state.
+
+- `pryonwake`: `stop echowake`. Not persistent: init starts it again at the next boot.
+- `amazon.speech.sim`: `pm disable amazon.speech.sim` and `pm hide amazon.speech.sim`. It is a `PERSISTENT` system
+  app: the activity manager restarts it right away when it is killed or force-stopped, disabled and hidden or not;
+  only after a reboot does it stay off.
+- Side effect: without it, Amazon apps crash now and then and show error dialogs ("Launcher wird wiederholt
+  beendet"): the launcher `com.amazon.paladin` (`Failed to call observer method`), `com.amazon.alexa.datastore.app`
+  and `com.amazon.bishop` (`Client already torn down!`), about one crash per 30 s right after boot.
+- Undo: `pm unhide amazon.speech.sim`, `pm enable amazon.speech.sim`, `start echowake`, then reboot.
+
+## 10b. SystemUI removed (2026-12-01)
+
+With `amazon.speech.sim` off (section 10a), Amazon's SystemUI (`com.android.systemui`, the APK
+`/system/priv-app/KnightSystemUI/KnightSystemUI.apk`) crashed about every 15 minutes and showed
+"com.android.systemui wurde beendet" over minitv:
+
+```
+java.lang.RuntimeException: SimClient was never got created
+    at com.amazon.systemui.common.SimConnectionListerner.onFinish(SimConnectionListerner.java:78)
+```
+
+It waits for the speech engine's client, gives up after a timer and throws. minitv needs none of what it draws (status
+bar, pull-down panel, volume overlay, lock screen), so it is removed. What did **not** work, because Fire OS treats it
+as a protected package and system_server starts it in any case:
+
+- `pm disable-user com.android.systemui`, `pm disable com.android.systemui/.SystemUIService`: accepted, but the
+  process keeps running and the state is reset to enabled at the next boot.
+- `pm hide`: refused ("Not hiding protected package").
+- `pm uninstall -k --user 0 com.android.systemui`: "Success", but installed again at the next boot.
+- `setprop config.disable_systemui true` early in boot: worse. It only keeps system_server from starting its status
+  bar service; Fire OS still starts SystemUI, which then crashes right away on the missing service.
+
+What works: the APK renamed on `/system`, so the package no longer exists after a reboot:
+
+```
+mount -o rw,remount /system
+mv /system/priv-app/KnightSystemUI/KnightSystemUI.apk /system/priv-app/KnightSystemUI/KnightSystemUI.apk.off
+mount -o ro,remount /system
+reboot
+```
+
+After that the Echo boots normally, minitv is in front and the volume keys still change the volume (without an
+overlay). A process named `com.android.systemui` still runs: that is `com.amazon.anchordian`, a persistent Amazon app
+that shares SystemUI's user ID and process name; the crashing class is not in it.
+
+Undo: rename `KnightSystemUI.apk.off` back to `KnightSystemUI.apk` and reboot.
+
+Fire OS's `services.odex` also names a switch for hiding all crash and "not responding" dialogs
+(`MASTER_DISABLE_ANR_CRASH_DIALOGS_KEY`, and the property `persist.sys.disable_anrcd`). Untested and not set: crash
+dialogs of other apps stay visible.
 
 ---
+
+## 10c. Bluetooth LE reception (2026-12-01)
+
+The radio was found on at boot although section 10 had switched it off; it now stays on on purpose. A root
+helper (`blescan/`, init service `blescan`) receives BLE advertisements without needing the location setting,
+masks every device address (two bytes plus a five-character checksum only), keeps a week in
+`/data/minible/ble.db` and hands it to [minible](../../minible/) over an abstract socket that apps may reach
+through jdwpallow's rule.
+
+Android 7 scans actively (about 17 scan requests per second here); a copy of the Bluetooth stack with two bytes
+patched in `BTM_BleSetScanParams`, kept in `/data/minible` and bind-mounted over the original at every boot by
+`passivebt`, makes it passive: the Echo then sends nothing. `/system` keeps Amazon's original.
+
+Everything, including how the patch was found, a first attempt that lost every connectable device, how it was
+checked with the HCI log, and queries for the log: [BLE.md](BLE.md).
 
 ## 11. ADB access and security
 
@@ -468,6 +573,7 @@ adbd serves one network client at a time: a PC holding a LAN adb connection bloc
 
 - **Launcher (HOME):** Amazon's `com.amazon.paladin/.app.MMLauncherActivity` ("Paladin"), the default for
   `MAIN`/`HOME`. minitv also declares HOME but is not the default (section 12).
+  Paladin crashes now and then while `amazon.speech.sim` is off (section 10a).
 - **Screensaver:** Android's dream, with Amazon's clock face
   `com.amazon.paladin/com.amazon.displayclockface.dream.ClockDream` (from the same package as the launcher); its
   window shows up as `Sys2023:dream`. Settings (`settings get secure ...`): `screensaver_enabled=1`,
@@ -494,6 +600,7 @@ See `scripts/README.md`. Summary:
 | `install-boot-root.sh` | TWRP |
 | `skip-setup.sh`, `fix-settings-app.sh`, `install-amazon-block.sh`, `install-jdwpallow.sh`, `install-amazon-hosts.sh`, `privacy-hardening.sh`, `install-minitv.sh`, `uninstall-amazon-block.sh`, `verify-device.sh` | Fire OS (root adb) |
 | `install-echowake.sh`, `mic-capture.sh`, `watch-wlan.sh`, `rejected-by-uid.sh` | Fire OS (root adb) |
+| `install-blescan.sh`, `passive-ble.sh [--revert]` (see BLE.md) | Fire OS (root adb) |
 | `generate-allow.py`, `generate-uids.py` | host helpers |
 
 ---

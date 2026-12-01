@@ -1,0 +1,11 @@
+# Passive BLE scanning (passivebt.sh): the mount has to be in place before the Bluetooth process starts, so at
+# post-fs-data, like jdwpallow. In adbd's domain, which is permissive on this boot image and may mount.
+service passivebt /system/bin/sh /system/bin/passivebt.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:adbd:s0
+
+on post-fs-data
+    start passivebt

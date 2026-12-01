@@ -14,13 +14,15 @@ device if several are attached; otherwise the single adb device is used.
 | `install-amazon-block.sh` | Fire OS | regenerates the allow list from user-installed apps and installs the strict allowlist + telemetry shutdown |
 | `install-jdwpallow.sh` | Fire OS | adds the SELinux rule that lets apps reach adbd's `@jdwp-control` (needs `libsepol-dev` on the host) and loads it at every boot; see `jdwpallow/README.md` |
 | `install-amazon-hosts.sh` | Fire OS | blackholes Amazon/Alexa/OTA hostnames in `/system/etc/hosts` (idempotent) |
-| `privacy-hardening.sh` | Fire OS | location off, scanning/reporting off, telemetry packages disabled, daemons stopped; camera + mDNS stay on (`--disable-camera` optional) |
+| `privacy-hardening.sh` | Fire OS | location off, scanning/reporting off, telemetry packages disabled, daemons stopped; camera, mDNS and the Bluetooth radio (for BLE reception) stay on (`--disable-camera`, `--disable-bluetooth` optional) |
 | `install-minitv.sh` | Fire OS | installs the APK with `-g`, pushes the playlist, starts the app |
 | `uninstall-amazon-block.sh` | Fire OS | removes firewall files/chains, optionally re-enables update packages |
 | `verify-device.sh` | Fire OS | checks root adb, firewall counts, DROP policy, early load, disabled updates, setup flags, Settings bundle, minitv |
 | `watch-wlan.sh [minutes]` | Fire OS | watches accepted flows over USB adb, switches WLAN off on the first flow to a public address other than DNS/DHCP/NTP |
 | `rejected-by-uid.sh [seconds]` | Fire OS | counts rejected packets per app with a temporary chain, then removes it |
 | `install-echowake.sh [manifest]` | Fire OS | builds and installs hands-free voice: Amazon wake word, then minitv voice command; uses minitv's `build/libs` from the miniapps tree (run `minitv/build.sh` once; `MINITV_LIBS` overrides) |
+| `install-blescan.sh` | Fire OS | builds and installs the BLE root helper for minible (init service `blescan`, week-long log in `/data/minible/ble.db`); uses minible's `build/libs` (run `minible/build.sh` once); see ../BLE.md |
+| `passive-ble.sh [--revert]` | Fire OS | makes a copy of the device's own `bluetooth.default.so` with two bytes patched so that BLE scans are passive (the Echo sends nothing), in `/data/minible`, bind-mounted at every boot by `passivebt`; `/system` keeps the original; checks the build by SHA-256, backup in `backup-bluetooth/`; see ../BLE.md section 6 |
 | `mic-capture.sh [seconds] [out.raw]` | Fire OS | stops audioserver briefly, records the raw 4-channel mic PCM, prints per-channel statistics |
 | `generate-allow.py`, `generate-uids.py` | host helpers |
 | `split-partitions.py` | host | splits a full eMMC image via its GPT (CRC-checked) |

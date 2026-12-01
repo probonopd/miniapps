@@ -1,0 +1,10 @@
+# BLE advertisements for minible (blescan.sh). adbd is a permissive SELinux domain on this boot image
+# (see amazonblock.rc), like echowake. It scans all the time and keeps a week in /data/minible/ble.db.
+service blescan /system/bin/sh /system/bin/blescan.sh
+    user root
+    group root net_bt_admin net_bt
+    disabled
+    seclabel u:r:adbd:s0
+
+on property:sys.boot_completed=1
+    start blescan

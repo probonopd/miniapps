@@ -12,11 +12,21 @@
 # apps can use it.  Use --disable-camera to disable the camera app and stop
 # cameraserver as well.
 #
-#   ./privacy-hardening.sh [--disable-camera]
+# The Bluetooth radio is KEPT ON by default: blescan receives BLE advertisements
+# with it (nothing is paired). Use --disable-bluetooth to switch it off.
+#
+#   ./privacy-hardening.sh [--disable-camera] [--disable-bluetooth]
 source "$(dirname "$0")/lib.sh"
 
 NO_CAMERA=0
-[ "${1:-}" = "--disable-camera" ] && NO_CAMERA=1
+NO_BLUETOOTH=0
+for arg in "$@"; do
+    case "$arg" in
+        --disable-camera) NO_CAMERA=1;;
+        --disable-bluetooth) NO_BLUETOOTH=1;;
+        *) die "unknown option $arg";;
+    esac
+done
 
 require_device
 require_root
@@ -37,10 +47,12 @@ dsh 'settings put secure location_mode 0
      settings put secure limit_ad_tracking 1
      settings put secure usage_stats_enabled 0
      settings put global network_recommendations_enabled 0
-     settings put global wifi_wakeup_enabled 0
-     settings put global bluetooth_on 0'
-# svc has no bluetooth command here; 8 is IBluetoothManager.disable(pkg, persist).
-dsh 'service call bluetooth_manager 8 s16 com.android.settings i32 1' >/dev/null
+     settings put global wifi_wakeup_enabled 0'
+if [ "$NO_BLUETOOTH" = 1 ]; then
+    dsh 'settings put global bluetooth_on 0'
+    # svc has no bluetooth command here; 8 is IBluetoothManager.disable(pkg, persist).
+    dsh 'service call bluetooth_manager 8 s16 com.android.settings i32 1' >/dev/null
+fi
 
 note "disabling telemetry / diagnostics / location packages"
 PACKAGES="com.android.location.fused
@@ -64,7 +76,8 @@ com.amazon.wifilocker
 com.amazon.wifi.sync
 com.amazon.whisperjoin.middleware
 com.amazon.device.smarthome.ota
-com.amazon.device.rdmapplication"
+com.amazon.device.rdmapplication
+com.amazon.alarms"
 
 note "stopping telemetry / smarthome / discovery / location daemons"
 SERVICES="aal aal-metric trackerd dha_service inlocservice halo-hub-broker
