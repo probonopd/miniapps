@@ -1,0 +1,5 @@
+# url-base|path (all downloads of the build; sha256 pinned in libs.sha256)
+G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
+M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
+# FreeSans Bold, the typeface of all texts (GNU FreeFont, GPLv3 with the font exception: embedding it in a document or app does not make that GPL)
+U|https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip
