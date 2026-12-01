@@ -40,6 +40,8 @@ public class VoiceActivity extends Activity {
 	private static final double MIN_CONFIDENCE = 0.7;
 	private static final int FAILURE_TONE_MS = 500;
 	private static final int UNMUTE_MS = 500;
+	// Only to wake: the screen that follows keeps the display on.
+	private static final long WAKE_MS = 3000;
 
 	// This activity runs in its own process (see the manifest) so that the loaded model can stay in memory
 	// between presses and Android can drop it, instead of the TV, when memory runs short.
@@ -76,6 +78,9 @@ public class VoiceActivity extends Activity {
 			if (!Boolean.TRUE.equals(screenOff) && !switchOff
 					&& (screenOff != null || volumeStep != 0 || app != null || channel >= 0 || quit)) {
 				Screen.setOff(false);
+				// The Echo Show may have gone to sleep (no screensaver keeps it awake): the screen that comes next
+				// keeps the display on once it is lit.
+				Screen.wake(this, "minitv:voice", WAKE_MS);
 			}
 			if (screenOff != null) {
 				Log.i(TAG, "voice: screen " + (screenOff ? "off" : "on"));
@@ -94,14 +99,19 @@ public class VoiceActivity extends Activity {
 				startActivity(getPackageManager().getLaunchIntentForPackage(app));
 			} else if (quit) {
 				Log.i(TAG, "voice: quit" + (switchOff ? ", screen off" : ""));
-				if (switchOff) Screen.setOff(true);
 				// Stopping other apps takes more than this app has, so the wake word service does it on this marker.
-				if (!new File(new File(getIntent().getStringExtra("pcm")).getParent(), "wake.quit").createNewFile()) {
-					Log.w(TAG, "voice: cannot ask to quit the other apps");
-				}
+				Screen.quitApps(new File(getIntent().getStringExtra("pcm")).getParentFile());
 				finishCapture();
-				startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-						.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+				if (switchOff) {
+					// "Ausschalten": the TV off, the same as the AUS button - the program stops and the display
+					// darkens, and minitv stays the home screen. (Going home would only start the TV again.)
+					startActivity(new Intent(this, MainActivity.class).putExtra("off", true)
+							.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+				} else {
+					// "Beenden": leave the TV for the home screen.
+					startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+							.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+				}
 			} else if (channel >= 0) {
 				Log.i(TAG, "voice: channel " + channel + " " + playlist.names.get(channel));
 				finishCapture();

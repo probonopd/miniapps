@@ -138,6 +138,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	// Set by a channel change; the banner is requested when the first picture is up, so that the request never
 	// competes with the stream for the start.
 	private boolean bannerPending;
+	/**
+	 * The device's power/display mode, the one explicit state here. PLAYING is the TV running; STANDBY is soft-off
+	 * (program stopped, screen dark, device still on), entered by "Ausschalten" or the AUS button and left by a touch
+	 * or voice. A real power-down is not a mode: the device stops publishing and MQTT shows it offline. A video call,
+	 * a message and the channel list are overlays on top of a mode, not modes of their own - a call needs the player,
+	 * so it only exists while PLAYING. All mode changes go through {@link #enterMode}.
+	 */
+	private enum Mode { PLAYING, STANDBY }
+	private Mode mode = Mode.PLAYING;
 	private ExoPlayer player;
 	private AudioManager audio;
 	private SharedPreferences prefs;
@@ -201,6 +210,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		audio = (AudioManager) getSystemService(AUDIO_SERVICE);
 		prefs = getPreferences(MODE_PRIVATE);
+		// Created anew (the process was gone) for a channel chosen by voice: start() tunes it.
+		if (getIntent().hasExtra("channel")) remember(getIntent().getIntExtra("channel", -1));
 
 		root = new FrameLayout(this);
 		video = new SurfaceView(this);
@@ -287,6 +298,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 			@Override
 			public void gone() {
+				// A message shown in standby lit the screen for itself; when it ends, go dark again (back to standby).
+				if (mode == Mode.STANDBY) {
+					darken();
+				}
 			}
 		});
 		int screenHeight = getResources().getDisplayMetrics().heightPixels;
@@ -400,13 +415,27 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	@Override
 	protected void onNewIntent(Intent intent) {
 		super.onNewIntent(intent);
+		// "Ausschalten" from the voice side arrives here; anything else asks for the TV, so it comes back on first.
+		if (intent.hasExtra("off")) {
+			turnOff();
+			return;
+		}
+		// A message is shown even in standby, on the dark screen and without starting the TV; the screen goes dark
+		// again when it ends (the "gone" callback). Everything else asks for the TV, so it comes on first.
+		boolean message = intent.hasExtra("message_json") || intent.hasExtra("message");
+		if (mode == Mode.STANDBY && !message) {
+			turnOn();
+		}
 		if (intent.hasExtra("channel")) {
 			channelTo(intent.getIntExtra("channel", -1));
 			return;
 		}
 		if (intent.hasExtra("message_json")) {
+			if (mode == Mode.STANDBY) {
+				lightScreen();
+			}
 			try {
-				announcer.present(MessageSpec.of(new org.json.JSONObject(intent.getStringExtra("message_json"))));
+				presentMessage(MessageSpec.of(new org.json.JSONObject(intent.getStringExtra("message_json"))));
 			} catch (org.json.JSONException e) {
 				// MqttService only sends what it parsed and checked.
 				Log.w("minitv", "message: " + e);
@@ -414,7 +443,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			return;
 		}
 		if (intent.hasExtra("message")) {
-			announcer.present(MessageSpec.of(intent.getStringExtra("message")));
+			if (mode == Mode.STANDBY) {
+				lightScreen();
+			}
+			presentMessage(MessageSpec.of(intent.getStringExtra("message")));
 			return;
 		}
 		if (intent.hasExtra("channel_name")) {
@@ -443,6 +475,17 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			homePresses = 0;
 			otherLauncher();
 		}
+	}
+
+	/**
+	 * Shows a message, dimming what is behind it to the bar color only when there is really a picture or radio behind
+	 * it; otherwise (standby, or a blank, red or yellow screen) it sits on solid black, so no stale frame and no error
+	 * color shows through.
+	 */
+	private void presentMessage(MessageSpec m) {
+		boolean behind = mode == Mode.PLAYING && (pictureUp || radioOn());
+		message.setBackgroundColor(behind ? BAR_COLOR : 0xFF000000);
+		announcer.present(m);
 	}
 
 	@Override
@@ -489,6 +532,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			}
 			if (touchHeld || Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48) return true;
 			MqttService.keyPressed();
+			// Standby after Ausschalten: a touch anywhere turns the TV on again, nothing else.
+			if (mode == Mode.STANDBY) {
+				turnOn();
+				return true;
+			}
 			if (power.getVisibility() == View.VISIBLE && e.getX() >= power.getLeft() && e.getY() < power.getBottom()) {
 				powerOff();
 				return true;
@@ -530,13 +578,68 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private void powerOff() {
 		Log.i("minitv", "power button");
 		closeList();
-		ResolveInfo home = getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN)
-				.addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
-		if (home != null && getPackageName().equals(home.activityInfo.packageName)) {
-			otherLauncher();
-		} else {
-			startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-					.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+		// The same as the voice command "Ausschalten": stop any apps a voice command opened, then turn the TV off -
+		// the program stops and the display darkens, so nothing plays on behind a dark screen.
+		Screen.quitApps(Screen.requests());
+		turnOff();
+	}
+
+	/**
+	 * Turns the TV off: the program stops (the player goes) and the display darkens, while this stays the home
+	 * screen (there is no other on the Echo Show). A touch or a voice command turns it on again.
+	 */
+	private void turnOff() {
+		enterMode(Mode.STANDBY);
+	}
+
+	/** Turns the TV back on after {@link #turnOff}: the display lights and the last channel plays again. */
+	private void turnOn() {
+		enterMode(Mode.PLAYING);
+	}
+
+	/**
+	 * The single place the mode changes: it applies the side effects of entering {@code target} and tells MQTT once.
+	 * STANDBY stops the program and darkens the display while the device stays on; PLAYING lights it and resumes the
+	 * last channel.
+	 */
+	private void enterMode(Mode target) {
+		if (mode == target) {
+			return;
+		}
+		mode = target;
+		Log.i("minitv", "mode " + target);
+		MqttService.standbyChanged(target == Mode.STANDBY);
+		switch (target) {
+		case STANDBY:
+			announcer.leave();
+			releaseBoost();
+			if (player != null) {
+				player.release();
+				player = null;
+			}
+			pictureUp = false;
+			// No stream is wanted now, so cancel any pending red/yellow screen and drop one already up.
+			notices.removeCallbacksAndMessages(null);
+			notice.setVisibility(View.GONE);
+			power.setVisibility(View.GONE);
+			darken();
+			break;
+		case PLAYING:
+			lightScreen();
+			if (player == null) {
+				createPlayer();
+				tune();
+			}
+			break;
+		}
+	}
+
+	/** Darkens the display for standby; a device without the root screen-off service simply keeps it lit. */
+	private void darken() {
+		try {
+			Screen.setOff(true);
+		} catch (java.io.IOException e) {
+			Log.w("minitv", "cannot darken the display: " + e.getMessage());
 		}
 	}
 
@@ -1066,7 +1169,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void channelTo(int index) {
-		if (player == null || index < 0 || index >= playlist.urls.size()) return;
+		if (player == null) {
+			// Stopped (the display asleep, another screen in front): start() tunes the channel remembered by name
+			// when this screen comes back, which would otherwise be the last one, not the one asked for.
+			remember(index);
+			return;
+		}
+		if (index < 0 || index >= playlist.urls.size()) return;
 		if (index != channel || transientUrl != null) announceChannel();
 		// The TV button of the radio comes back here.
 		if (Playlist.RADIO.equals(playlist.urls.get(index)) && !Playlist.RADIO.equals(playlist.urls.get(channel))) {
@@ -1083,6 +1192,12 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		tune();
 		scheduleNotice();
 		bannerPending = true;
+	}
+
+	/** Channel {@code index} of the playlist on file, for start() to tune. */
+	private void remember(int index) {
+		Playlist onFile = Playlist.load();
+		if (index >= 0 && index < onFile.names.size()) prefs.edit().putString("name", onFile.names.get(index)).apply();
 	}
 
 	// The station name is spoken only once the channel has stayed this long, so that zapping does not queue speech.
@@ -1316,6 +1431,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void showNotice(boolean late) {
+		// Red means "we want to watch a stream but it errored", yellow "...and there is no internet"; neither has any
+		// meaning unless we are actually trying to watch, so there is none of it in standby.
+		if (mode != Mode.PLAYING) return;
 		if (pictureUp || call.active() || radioOn()) return;
 		boolean online = isOnline();
 		if (!online && !late) return;

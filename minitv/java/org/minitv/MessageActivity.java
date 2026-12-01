@@ -9,7 +9,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.os.PowerManager;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -125,15 +124,8 @@ public class MessageActivity extends Activity {
 		present(intent);
 	}
 
-	/**
-	 * Ends a screensaver (the Echo Show's clock is one) or sleep: the window flags only light a sleeping display, and a
-	 * screensaver stays in front of this screen and stops it at once. A wake lock that wakes is the app's way to do it.
-	 */
-	@SuppressWarnings("deprecation")
 	private void wake() {
-		PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
-		power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "minitv:message")
-				.acquire(WAKE_MS);
+		Screen.wake(this, "minitv:message", WAKE_MS);
 	}
 
 	// Only to wake: the window keeps the display on afterwards (FLAG_KEEP_SCREEN_ON).

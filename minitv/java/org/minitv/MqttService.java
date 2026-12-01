@@ -54,6 +54,10 @@ public class MqttService extends Service {
 	private static volatile MqttService instance;
 	private static volatile String channelName = "";
 	private static volatile boolean picture;
+	// Standby (soft-off): "Ausschalten"/the power button stop the program and darken the screen while the device
+	// stays on and online. A real power-down is not this; it shows as the status topic going offline (the last will).
+	// A device without an energy-saving screen-off (a plain TV over HDMI) simply never enters standby.
+	private static volatile boolean standby;
 	private static volatile String screen = "ok";
 	private static volatile long lastKey;
 	private static volatile boolean messageOn;
@@ -183,6 +187,16 @@ public class MqttService extends Service {
 
 	/** Called when the TV comes to the front or leaves it (state "tv"). */
 	static void tvChanged() {
+		MqttService s = instance;
+		if (s != null) s.scheduleState();
+	}
+
+	/** Called when the TV enters standby ("Ausschalten") or leaves it (state "power": on/standby). */
+	static void standbyChanged(boolean inStandby) {
+		if (inStandby == standby) {
+			return;
+		}
+		standby = inStandby;
 		MqttService s = instance;
 		if (s != null) s.scheduleState();
 	}
@@ -531,8 +545,13 @@ public class MqttService extends Service {
 			AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
 			int max = Math.max(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 1);
 			long now = SystemClock.elapsedRealtime();
-			JSONObject o = new JSONObject().put("channel", channelName).put("picture", picture).put("screen", screen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
-					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("tv", MainActivity.running)
+			// Standby: nothing plays, so the channel, the picture and the stream screen are reported as idle, not left
+			// at the last program. A message can still be shown in standby, so "message" is untouched.
+			String reportedChannel = standby ? "" : channelName;
+			boolean reportedPicture = !standby && picture;
+			String reportedScreen = standby ? "standby" : screen;
+			JSONObject o = new JSONObject().put("channel", reportedChannel).put("picture", reportedPicture).put("screen", reportedScreen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
+					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("power", standby ? "standby" : "on").put("tv", MainActivity.running && !standby)
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
 					.put("uptime_s", now / 1000)
 					.put("last_key_s_ago", lastKey == 0 ? JSONObject.NULL : (Object) ((now - lastKey) / 1000));
