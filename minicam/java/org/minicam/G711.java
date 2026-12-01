@@ -52,6 +52,30 @@ final class G711 {
 		return (short) ((u & 0x80) != 0 ? 0x84 - t : t - 0x84);
 	}
 
+	/**
+	 * One 16-bit PCM sample to a G.711 A-law byte, the inverse of {@link #alaw(int)}: for the sound this device sends
+	 * to a camera's speaker (TAPO-API.md, "Talk").
+	 */
+	static int encodeAlaw(int pcm) {
+		int mask;
+		pcm >>= 3;
+		if (pcm >= 0) {
+			mask = 0xD5;
+		} else {
+			mask = 0x55;
+			pcm = -pcm - 1;
+		}
+		int seg = 0;
+		for (int bound = 0x1F; seg < 8 && pcm > bound; seg++, bound = (bound << 1) | 1) {
+			// Find the A-law segment the value falls in.
+		}
+		if (seg >= 8) {
+			return (0x7F ^ mask) & 0xff;
+		}
+		int low = seg < 2 ? (pcm >> 1) & 0x0f : (pcm >> seg) & 0x0f;
+		return (((seg << 4) | low) ^ mask) & 0xff;
+	}
+
 	/** The TS payload readers of Media3, plus the G.711 streams. */
 	static final class Payloads implements TsPayloadReader.Factory {
 		// The cameras' H.264 has no access unit delimiters: without this flag Media3 never finds where one picture

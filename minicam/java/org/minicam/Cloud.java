@@ -54,11 +54,20 @@ final class Cloud {
 		final String ip;
 		final String token;
 		final String url;
+		// Talk needs these two for the connection's Host and X-CDN-Origin; empty for a live view.
+		final String cdnUrl;
+		final String businessUrl;
 
 		RelayParams(String ip, String token, String url) {
+			this(ip, token, url, "", "");
+		}
+
+		RelayParams(String ip, String token, String url, String cdnUrl, String businessUrl) {
 			this.ip = ip;
 			this.token = token;
 			this.url = url;
+			this.cdnUrl = cdnUrl;
+			this.businessUrl = businessUrl;
 		}
 	}
 
@@ -471,7 +480,45 @@ final class Cloud {
 		return new RelayParams(relay.optString("relayIp"), relay.optString("relayToken"), relay.optString("relayUrl"));
 	}
 
+	/**
+	 * A talk-scoped relay (TAPO-API.md, "Talk"): streamType 2 and a relayService path with type dtspk let the cloud sign
+	 * a token for the camera's speaker channel. The cloud bakes type, player and channel into relayUrl, so the
+	 * connection uses relayUrl as it comes; appending to it would break the token's signature.
+	 */
+	RelayParams requestTalkRelay(String deviceId) throws IOException {
+		String player = terminalUuid();
+		String relayService = "/relayservice?deviceid=" + deviceId + "&type=dtspk&playerid=" + player + "&channel=0";
+		byte[] request = bytes(json("cloudType", 2, "customParams", "{\"mode\":\"half_duplex\"}", "dataTimeoutCount", 0,
+				"deviceId", deviceId, "deviceType", "SMART.IPCAMERA", "localReqUrl", "/stream/audio", "playerId", player,
+				"preConnection", 0, "relayService", relayService, "rootCaVer", "1", "streamType", 2));
+		String used = token();
+		Http.Response r = relayPost(request, used, "/v1/relay/request?source=tapo-app");
+		if (r.code == 401) {
+			refreshAfter(used);
+			r = relayPost(request, token(), "/v1/relay/request?source=tapo-app");
+		}
+		if (r.code == 401) {
+			throw new CloudException(Ui.word("Relay: nicht angemeldet", "Relay: not logged in"), true, false);
+		}
+		JSONObject answer = r.json();
+		int error = answer.optInt("errorCode", 0);
+		if (r.code != 200 || error != 0) {
+			throw new CloudException(Ui.word("Sprechen abgelehnt", "Talk refused") + " (HTTP " + r.code + ", " + error
+					+ ")");
+		}
+		JSONObject relay = result(answer);
+		if (relay.optString("relayUrl").isEmpty() || relay.optString("relayToken").isEmpty()) {
+			throw new CloudException(Ui.word("Relay: unvollständige Antwort", "Relay: incomplete answer"));
+		}
+		return new RelayParams(relay.optString("relayIp"), relay.optString("relayToken"), relay.optString("relayUrl"),
+				relay.optString("cdnUrl"), relay.optString("relayBusinessUrl"));
+	}
+
 	private Http.Response relayPost(byte[] request, String token) throws IOException {
+		return relayPost(request, token, "/v2/relay/request");
+	}
+
+	private Http.Response relayPost(byte[] request, String token, String path) throws IOException {
 		Map<String, String> h = new HashMap<>();
 		// The plain token here, without the "ut|" of the other requests.
 		h.put("Authorization", token);
@@ -482,7 +529,7 @@ final class Cloud {
 		h.put("X-Request-Signature", TERMINAL_NAME);
 		h.put("Content-Type", "application/json; charset=UTF-8");
 		h.put("User-Agent", "Tapo_APP/minicam/" + LoginSignature.CLIENT_VERSION + "_Android/" + PLATFORM);
-		return http.post("https://" + CIPC_HOST + "/v2/relay/request", h, request, TIMEOUT);
+		return http.post("https://" + CIPC_HOST + path, h, request, TIMEOUT);
 	}
 
 	synchronized String terminalUuid() {

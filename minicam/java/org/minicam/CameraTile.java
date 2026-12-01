@@ -5,7 +5,10 @@
  */
 package org.minicam;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,8 +18,10 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.TextureView;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -74,6 +79,8 @@ final class CameraTile extends FrameLayout implements Player.Listener {
 
 	final Cloud.Camera camera;
 	private final Cloud cloud;
+	// Push-to-talk is written and working at the protocol level but still too choppy to ship; kept off until smooth.
+	private static final boolean TALK = false;
 	private final Tls tls;
 	private final Owner owner;
 	private final Handler main = new Handler(Looper.getMainLooper());
@@ -106,6 +113,8 @@ final class CameraTile extends FrameLayout implements Player.Listener {
 	// This device cannot decode the camera's main stream: the relay sends the small sub stream.
 	private volatile boolean subStream;
 	private final PtzPad pad;
+	private final Talk talk;
+	private Button talkButton;
 	private final ExecutorService motor = Executors.newSingleThreadExecutor();
 	private final AtomicBoolean moving = new AtomicBoolean();
 	private final GestureDetector gestures;
@@ -138,7 +147,66 @@ final class CameraTile extends FrameLayout implements Player.Listener {
 		LayoutParams lp = new LayoutParams(size, size, Gravity.BOTTOM | Gravity.END);
 		lp.setMargins(0, 0, size / 6, size / 6);
 		addView(pad, lp);
+		talk = new Talk(cloud, tls, camera.id);
+		// Hold to talk: the microphone's sound goes to the camera's speaker. A touch gesture, so only where there is
+		// a touch screen; on a TV the remote has no press-and-hold.
+		// Off for now: the voice reaches the camera's speaker, but choppy; smooth sound needs a full-duplex,
+		// echo-cancelling pipeline. The relay, muxing and streaming work (see Talk.java); set TALK to true to bring
+		// the button back once the audio is smooth.
+		if (TALK && !Ui.isTv(context)) {
+			talkButton = new Button(context);
+			talkButton.setText(Ui.word("Sprechen", "Talk"));
+			talkButton.setAllCaps(false);
+			talkButton.setOnTouchListener((v, e) -> {
+				switch (e.getActionMasked()) {
+					case MotionEvent.ACTION_DOWN:
+						startTalk();
+						return true;
+					case MotionEvent.ACTION_UP:
+					case MotionEvent.ACTION_CANCEL:
+						stopTalk();
+						return true;
+					default:
+						return false;
+				}
+			});
+			// Top-centre, clear of the pan pad (bottom-right) and the status text (bottom-left).
+			LayoutParams tlp = new LayoutParams(LayoutParams.WRAP_CONTENT, size, Gravity.TOP
+					| Gravity.CENTER_HORIZONTAL);
+			tlp.setMargins(0, size / 6, 0, 0);
+			addView(talkButton, tlp);
+		}
 		status("");
+	}
+
+	private void startTalk() {
+		if (talk.active()) {
+			return;
+		}
+		if (getContext().checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+			if (getContext() instanceof Activity) {
+				((Activity) getContext()).requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
+			}
+			Toast.makeText(getContext(), Ui.word("Mikrofon erlauben, dann halten", "Allow the microphone, then hold"),
+					Toast.LENGTH_SHORT).show();
+			return;
+		}
+		// Do not play the camera's own sound here while talking into its microphone.
+		if (player != null) {
+			player.setVolume(0f);
+		}
+		talk.start();
+		talkButton.setText(Ui.word("Spricht ...", "Talking ..."));
+	}
+
+	private void stopTalk() {
+		talk.stop();
+		if (player != null) {
+			player.setVolume(1f);
+		}
+		if (talkButton != null) {
+			talkButton.setText(Ui.word("Sprechen", "Talk"));
+		}
 	}
 
 	void start() {
@@ -153,6 +221,7 @@ final class CameraTile extends FrameLayout implements Player.Listener {
 	void stop() {
 		main.removeCallbacks(meter);
 		motor.shutdownNow();
+		talk.stop();
 		if (worker != null) {
 			worker.interrupt();
 			worker = null;

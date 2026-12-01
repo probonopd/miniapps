@@ -80,6 +80,21 @@ final class RelayStream {
 		return out.toByteArray();
 	}
 
+	/** One part of ours carrying a speaker MPEG-TS chunk for the camera (TAPO-API.md, "Talk"). */
+	static byte[] audioPart(byte[] ts, String sessionId) {
+		String head = "--" + OUR_BOUNDARY + "\r\n"
+				+ "Content-Type: audio/mp2t\r\n"
+				+ (sessionId == null || sessionId.isEmpty() ? "" : "X-Session-Id: " + sessionId + "\r\n")
+				+ "Content-Length: " + ts.length + "\r\n"
+				+ "\r\n";
+		ByteArrayOutputStream out = new ByteArrayOutputStream(head.length() + ts.length + 2);
+		out.write(head.getBytes(StandardCharsets.US_ASCII), 0, head.length());
+		out.write(ts, 0, ts.length);
+		out.write('\r');
+		out.write('\n');
+		return out.toByteArray();
+	}
+
 	/** The status code of the response; its header lines are read and dropped into {@code headers}. */
 	int response(Map<String, String> headers) throws IOException {
 		String status = nextLine();

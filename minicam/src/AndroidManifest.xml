@@ -5,6 +5,8 @@
     android:versionName="1.0">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Talk: the microphone's sound goes to a camera's speaker while the Talk button is held. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- allowBackup off: the stored cloud session must not leave the device in a backup.

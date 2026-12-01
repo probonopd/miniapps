@@ -17,6 +17,9 @@ import java.util.Map;
 final class SessionStore {
 	private static final String[] KEYS = {"email", "token", "refreshToken", "terminalUUID", "appServer",
 			"accountBase"};
+	// The camera last on the screen, so the next start opens it again when it is online; kept out of KEYS so the
+	// session save and load never touch it.
+	private static final String LAST_CAMERA = "lastCamera";
 	private final SharedPreferences prefs;
 
 	SessionStore(Context context) {
@@ -38,6 +41,15 @@ final class SessionStore {
 		}
 		// commit, not apply: rotated tokens must be on disk before the old ones stop working.
 		e.commit();
+	}
+
+	/** The id of the camera last shown, or "" when none was saved. */
+	String lastCamera() {
+		return prefs.getString(LAST_CAMERA, "");
+	}
+
+	void saveLastCamera(String id) {
+		prefs.edit().putString(LAST_CAMERA, id).apply();
 	}
 
 	void clear() {

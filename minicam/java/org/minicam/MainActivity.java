@@ -296,6 +296,24 @@ public final class MainActivity extends Activity implements CameraTile.Owner {
 			return;
 		}
 		boolean waited = System.currentTimeMillis() - probeStart >= CHOOSE_WAIT_MS;
+		// The camera from last time comes first when the account still has it: shown once it answers online, waited
+		// for until then, and only given up on when it is offline or too slow.
+		String last = store.lastCamera();
+		if (!last.isEmpty()) {
+			for (int i = 0; i < cameras.size(); i++) {
+				if (cameras.get(i).id.equals(last)) {
+					if (online[i] == null) {
+						if (!waited) {
+							return;
+						}
+					} else if (online[i]) {
+						show(i);
+						return;
+					}
+					break;
+				}
+			}
+		}
 		boolean allKnown = true;
 		for (int i = 0; i < online.length; i++) {
 			if (online[i] == null) {
@@ -318,6 +336,7 @@ public final class MainActivity extends Activity implements CameraTile.Owner {
 			current.stop();
 		}
 		shown = i;
+		store.saveLastCamera(cameras.get(i).id);
 		current = new CameraTile(this, cameras.get(i), cloud, tls, this);
 		holder.removeAllViews();
 		holder.addView(current);

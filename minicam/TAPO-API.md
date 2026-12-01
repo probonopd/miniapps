@@ -94,6 +94,34 @@ In the transport stream:
 - **Bandwidth:** TC70 at 1080p H.264: 0.8 to 1.8 Mbit/s (1.0 to 1.4 averaged over 5 s); C212 sub stream: about
   200 kbit/s.
 
+## Talk (two-way audio)
+
+Sound from this device's microphone to a camera's speaker, over a talk session of its own on the relay (set up like
+the live view, with `trackId` `talk-<deviceId>`).
+
+1. After the relay handshake, send one control part on `--client-stream-boundary--`:
+   `{"type":"request","seq":1,"params":{"talk":{"mode":"aec"},"method":"get"}}`. `mode` `aec` runs the camera's echo
+   cancellation.
+2. The camera answers with a session id, in an `X-Session-Id` response header or a `session` field of its JSON
+   answer. Every audio part must carry it.
+3. Send the sound as parts on the same boundary, with **no trailing CR LF** after the bytes (unlike the JSON parts):
+
+   ```
+   --client-stream-boundary--
+   Content-Type: audio/mp2t
+   X-If-Encrypt: 0
+   X-Session-Id: <session>
+   Content-Length: <len>
+
+   <MPEG-TS>
+   ```
+4. The sound is **G.711 A-law, 8 kHz, mono** (the format the camera's own microphone uses the other way), wrapped in
+   MPEG-TS: one program, PMT on PID `0x1000`, an audio stream of private type `0x90` on PID `0x100`. Each 40 ms (320
+   A-law bytes) is one PES packet (`00 00 01 C0`, a 5-byte PTS of `samples * 90000 / 8000`) split into 188-byte
+   transport packets; the PAT and PMT go once, before the sound.
+5. There is no stop message: talking ends by closing the session. The upstream sound is not encrypted
+   (`X-If-Encrypt: 0`). The TC70 is reported to stop its video while talk is on; the C212 does not.
+
 ## Decoders
 
 The relay stream needs a hardware decoder for its codec and size: an X96mini (Allwinner) decodes H.264 and H.265 up
