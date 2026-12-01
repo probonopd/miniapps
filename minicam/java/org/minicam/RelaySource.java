@@ -62,7 +62,7 @@ final class RelaySource extends BaseDataSource {
 		uri = spec.uri;
 		transferInitializing(spec);
 		String track = "preview-" + deviceId;
-		Cloud.RelayParams relay = cloud.requestRelay(deviceId, track);
+		Cloud.RelayParams relay = cloud.requestRelay(deviceId, track, profile);
 		URI target;
 		try {
 			target = new URI(relay.url);

@@ -436,10 +436,19 @@ final class Cloud {
 	 * password. One refresh when the token has expired.
 	 */
 	RelayParams requestRelay(String deviceId, String trackId) throws IOException {
+		return requestRelay(deviceId, trackId, "HD");
+	}
+
+	/**
+	 * As above, for the main stream ("HD") or the sub stream ("VGA"): the relay serves what this request names, not
+	 * what the later control message asks for (seen with a C212: "VGA" only in the message still brought the main
+	 * stream).
+	 */
+	RelayParams requestRelay(String deviceId, String trackId, String profile) throws IOException {
 		byte[] request = bytes(json("cloudType", 2,
 				"customParams", "{\"audio_config\":{\"encode_type\":\"G711ulaw\",\"sample_rate\":\"16\"}}",
 				"dataTimeoutCount", 0, "deviceId", deviceId, "deviceType", "SMART.IPCAMERA", "playerId", terminalUuid(),
-				"preConnection", 0, "resolution", "HD", "rootCaVer", "1", "streamType", 0, "trackId", trackId));
+				"preConnection", 0, "resolution", profile, "rootCaVer", "1", "streamType", 0, "trackId", trackId));
 		String used = token();
 		Http.Response r = relayPost(request, used);
 		if (r.code == 401) {
