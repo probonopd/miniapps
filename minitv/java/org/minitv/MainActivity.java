@@ -147,6 +147,14 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	 */
 	private enum Mode { PLAYING, STANDBY }
 	private Mode mode = Mode.PLAYING;
+
+	/**
+	 * What is on screen behind the message and the controls when there is no live picture. NONE is a real picture (a
+	 * TV stream, HDMI, or the radio view); BLACK is solid black while tuning or in standby; RED means a wanted stream
+	 * has no picture; YELLOW means there is no internet either. All of it goes through {@link #setBackdrop}.
+	 */
+	private enum Backdrop { NONE, BLACK, RED, YELLOW }
+	private Backdrop backdrop = Backdrop.BLACK;
 	private ExoPlayer player;
 	private AudioManager audio;
 	private SharedPreferences prefs;
@@ -483,7 +491,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	 * color shows through.
 	 */
 	private void presentMessage(MessageSpec m) {
-		boolean behind = mode == Mode.PLAYING && (pictureUp || radioOn());
+		// Dim to the bar color only over a real picture (NONE backdrop); on black, red or yellow the message sits on
+		// solid black, so no stale frame or error color shows through.
+		boolean behind = mode == Mode.PLAYING && backdrop == Backdrop.NONE;
 		message.setBackgroundColor(behind ? BAR_COLOR : 0xFF000000);
 		announcer.present(m);
 	}
@@ -618,9 +628,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				player = null;
 			}
 			pictureUp = false;
-			// No stream is wanted now, so cancel any pending red/yellow screen and drop one already up.
+			// No stream is wanted now, so cancel any pending red/yellow screen and drop to black behind the message.
 			notices.removeCallbacksAndMessages(null);
-			notice.setVisibility(View.GONE);
+			setBackdrop(Backdrop.BLACK);
 			power.setVisibility(View.GONE);
 			darken();
 			break;
@@ -640,6 +650,22 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			Screen.setOff(true);
 		} catch (java.io.IOException e) {
 			Log.w("minitv", "cannot darken the display: " + e.getMessage());
+		}
+	}
+
+	/**
+	 * The one place the black shutter and the red/yellow no-signal screen are shown or hidden, so what is behind a
+	 * message is always a single known state. The shutter is the black base under everything but a real picture; the
+	 * red/yellow screen sits on it.
+	 */
+	private void setBackdrop(Backdrop b) {
+		backdrop = b;
+		shutter.setVisibility(b == Backdrop.NONE ? View.GONE : View.VISIBLE);
+		if (b == Backdrop.RED || b == Backdrop.YELLOW) {
+			notice.setBackgroundColor(b == Backdrop.RED ? 0xFFC00000 : 0xFFE0C000);
+			notice.setVisibility(View.VISIBLE);
+		} else {
+			notice.setVisibility(View.GONE);
 		}
 	}
 
@@ -789,7 +815,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (unspoken) announcer.showActive();
 		handler.removeCallbacksAndMessages(null);
 		notices.removeCallbacksAndMessages(null);
-		notice.setVisibility(View.GONE);
+		setBackdrop(Backdrop.NONE);
 		player.stop();
 		tvView.reset();
 		applyVolume();
@@ -1266,7 +1292,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			tvView.setVisibility(View.GONE);
 			video.setVisibility(View.VISIBLE);
 		}
-		shutter.setVisibility(View.VISIBLE);
+		setBackdrop(Backdrop.BLACK);
 		size = VideoSize.UNKNOWN;
 		MediaItem.Builder item = new MediaItem.Builder().setUri(currentUrl());
 		// Many IPTV lists have HLS URLs without a .m3u8 suffix; onPlayerError flips this on a parse error.
@@ -1292,6 +1318,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			tvView.setVisibility(View.GONE);
 			video.setVisibility(View.VISIBLE);
 		}
+		// The radio view is the picture here: no black shutter and no red or yellow screen over the stations.
+		setBackdrop(Backdrop.NONE);
 		player.stop();
 		player.clearMediaItems();
 		int request = ++radioRequest;
@@ -1369,7 +1397,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		player.stop();
 		player.clearMediaItems();
 		video.setVisibility(View.GONE);
-		shutter.setVisibility(View.GONE);
 		tvView.setVisibility(View.VISIBLE);
 		String best = null;
 		// A device without the TV input framework (a smart display) has no manager service and getTvInputList throws.
@@ -1385,7 +1412,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			}
 		}
 		pictureUp = true;
-		notice.setVisibility(View.GONE);
+		setBackdrop(Backdrop.NONE);
 		report(true, "hdmi");
 		if (Settings.footer()) showClock(true);
 		if (best == null) MqttService.error("hdmi", "no HDMI input found", "no-hdmi-input");
@@ -1412,7 +1439,6 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	 */
 	private void startNoticeClock() {
 		notices.removeCallbacksAndMessages(null);
-		notice.setVisibility(View.GONE);
 		pictureUp = false;
 		if (Playlist.HDMI.equals(currentUrl())) {
 			report(true, "hdmi");
@@ -1424,6 +1450,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			report(false, "radio");
 			return;
 		}
+		// Black while waiting for the picture; the clock turns it red or yellow if none comes.
+		setBackdrop(Backdrop.BLACK);
 		report(false, "no-picture-yet");
 		long ms = Settings.noPictureSeconds() * 1000L;
 		notices.postDelayed(() -> showNotice(false), ms);
@@ -1437,11 +1465,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (pictureUp || call.active() || radioOn()) return;
 		boolean online = isOnline();
 		if (!online && !late) return;
-		notice.setBackgroundColor(online ? 0xFFC00000 : 0xFFE0C000);
+		setBackdrop(online ? Backdrop.RED : Backdrop.YELLOW);
 		report(false, online ? "red-no-picture" : "yellow-no-internet");
 		int seconds = Settings.noPictureSeconds() * (late ? 2 : 1);
 		MqttService.error(online ? "no-picture" : "no-internet", online ? "no picture after " + seconds + " s" : "no internet connection", online ? "no-picture" : "no-internet");
-		notice.setVisibility(View.VISIBLE);
 	}
 
 	private boolean isOnline() {
@@ -1530,9 +1557,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		handler.removeCallbacks(nextAttempt);
 		retryPending = false;
 		attempts = 0;
-		shutter.setVisibility(View.GONE);
 		pictureUp = true;
-		notice.setVisibility(View.GONE);
+		setBackdrop(Backdrop.NONE);
 		if (Settings.headerUntilPicture()) hideChannelLabelNow();
 		report(true, "ok");
 		if (bannerPending) {
