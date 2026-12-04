@@ -14,36 +14,24 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import com.hivemq.client.mqtt.MqttClient;
-import com.hivemq.client.mqtt.MqttClientSslConfig;
-import com.hivemq.client.mqtt.datatypes.MqttQos;
-import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient;
-import com.hivemq.client.mqtt.mqtt3.Mqtt3ClientBuilder;
-import com.hivemq.client.mqtt.mqtt3.message.connect.Mqtt3ConnectBuilder;
-import com.hivemq.client.mqtt.mqtt3.message.connect.connack.Mqtt3ConnAck;
-import com.hivemq.client.mqtt.mqtt3.message.publish.Mqtt3Publish;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.TrustManagerFactory;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The optional remote control over MQTT (HiveMQ client, TLS, last will). Nothing runs without /sdcard/mqtt.conf.
+ * The remote control over MQTT, through minitunnel's gateway on the device (GatewayLink), which holds the device's
+ * one broker connection, its login and its last will. mqtt.conf (from /sdcard) only sets minitv's own options.
  *
  * Topics below the configured base: status (retained: online, or offline with the reason; the broker publishes the
  * offline message itself, the last will, when the connection breaks), state (retained: channel, picture, volume),
@@ -79,14 +67,13 @@ public class MqttService extends Service {
 	private static final int ERROR_REPEAT_S = 60;
 	private static final int PENDING_ERRORS_MAX = 50;
 
-	private static final int KEEP_ALIVE_S = 60;
 	private static final int STATE_DELAY_MS = 500;
 	private static final int STATE_EVERY_S = 60;
 	private static final int SHELL_TIMEOUT_S = 30;
 	private static final int SHELL_OUTPUT_MAX = 16384;
 
 	private MqttConfig cfg;
-	private Mqtt3AsyncClient client;
+	private GatewayLink client;
 	private SharedPreferences prefs;
 	private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
 	private final ExecutorService shells = Executors.newCachedThreadPool();
@@ -240,7 +227,7 @@ public class MqttService extends Service {
 			Speech.setAllowedByConfig(cfg.speech);
 			Settings.defaultName = cfg.name;
 		}
-		Log.i("minitv", cfg == null ? "mqtt: no usable mqtt.conf" : "mqtt: starting");
+		Log.i("minitv", cfg == null ? "mqtt: mqtt.conf unreadable" : "mqtt: starting");
 		if (cfg == null) {
 			stopSelf();
 			return;
@@ -269,53 +256,26 @@ public class MqttService extends Service {
 			prefs.edit().remove("crash").apply();
 			error("crash", crash, "uncaught-exception");
 		}
-		try {
-			Mqtt3ClientBuilder b = MqttClient.builder().useMqttVersion3().identifier(cfg.clientId)
-					.serverHost(cfg.host).serverPort(cfg.port);
-			if (cfg.tls) b = b.sslConfig(sslConfig());
-			client = b.automaticReconnectWithDefaultConfig().addConnectedListener(context -> onConnected(previous))
-					.addDisconnectedListener(context -> Log.w("minitv", "mqtt disconnected: " + context.getCause()))
-					.buildAsync();
-		} catch (Exception e) {
-			Log.w("minitv", "mqtt: " + e);
-			stopSelf();
-			return;
-		}
+		// The last will: published when minitv or the whole device goes away without a goodbye.
+		client = new GatewayLink(new GatewayLink.Listener() {
+			@Override
+			public void connected() {
+				// The device topic is minitunnel's (the one the broker login may use), the same minitv's mqtt.conf
+				// had when minitunnel was provisioned from it.
+				cfg.topic = client.topic();
+				onConnected(previous);
+			}
+
+			@Override
+			public void message(String topic, String payload, boolean retained) {
+				onMessage(topic, payload, retained);
+			}
+		}, offline("connection lost (crash, power loss or network)", false));
 		instance = this;
 		checkSchedule();
 		registerReceiver(shutdown, new IntentFilter(Intent.ACTION_SHUTDOWN));
-		// The last will: the broker publishes this when the connection breaks without a goodbye.
-		Mqtt3ConnectBuilder.Send<CompletableFuture<Mqtt3ConnAck>> connect = client.connectWith();
-		if (!cfg.user.isEmpty()) {
-			connect = connect.simpleAuth().username(cfg.user).password(cfg.password.getBytes(StandardCharsets.UTF_8))
-					.applySimpleAuth();
-		}
-		connect.keepAlive(KEEP_ALIVE_S).cleanSession(true).willPublish().topic(cfg.topic + "/status")
-				.payload(offline("connection lost (crash, power loss or network)", false).getBytes(StandardCharsets.UTF_8))
-				.qos(MqttQos.AT_LEAST_ONCE).retain(true).applyWillPublish().send()
-				.whenComplete((ack, error) -> Log.i("minitv", error != null ? "mqtt connect failed: " + error
-						: "mqtt connected to " + cfg.host + ":" + cfg.port));
+		client.start();
 		worker.scheduleWithFixedDelay(this::publishState, STATE_EVERY_S, STATE_EVERY_S, TimeUnit.SECONDS);
-	}
-
-	/** The system's trust store, or the CA file of mqtt.conf instead. */
-	private MqttClientSslConfig sslConfig() throws Exception {
-		TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-		if (cfg.caFile == null) {
-			tmf.init((KeyStore) null);
-		} else {
-			KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
-			store.load(null, null);
-			try (InputStream in = new FileInputStream(new File(cfg.caFile))) {
-				int i = 0;
-				for (Certificate c : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
-					store.setCertificateEntry("ca" + i++, c);
-				}
-			}
-			tmf.init(store);
-		}
-		// Server certificate and host name are always verified.
-		return MqttClientSslConfig.builder().trustManagerFactory(tmf).build();
 	}
 
 	private void onConnected(String previous) {
@@ -323,16 +283,14 @@ public class MqttService extends Service {
 		worker.execute(this::publishDiscovery);
 		worker.execute(this::publishPlaylist);
 		worker.execute(this::publishConfig);
-		client.subscribeWith().topicFilter(cfg.topic + "/set/#").qos(MqttQos.AT_LEAST_ONCE)
-				.callback(this::onMessage).send();
-		client.subscribeWith().topicFilter(cfg.topic + "/cmd/#").qos(MqttQos.AT_LEAST_ONCE)
-				.callback(this::onMessage).send();
+		client.subscribe(cfg.topic + "/set/#");
+		client.subscribe(cfg.topic + "/cmd/#");
 		publishState();
 		flushErrors();
 	}
 
 	private void publishError(JSONObject e) {
-		if (client == null || !client.getState().isConnected()) {
+		if (client == null || !client.isConnected()) {
 			synchronized (PENDING_ERRORS) {
 				if (PENDING_ERRORS.size() < PENDING_ERRORS_MAX) PENDING_ERRORS.add(e);
 			}
@@ -505,7 +463,7 @@ public class MqttService extends Service {
 							.put("payload_not_available", "offline")));
 			payload = config.toString().getBytes(StandardCharsets.UTF_8);
 		}
-		client.publishWith().topic(topic).payload(payload).qos(MqttQos.AT_LEAST_ONCE).retain(true).send();
+		client.publish(topic, new String(payload, StandardCharsets.UTF_8), true);
 	}
 
 	private String online(String previousStop) {
@@ -530,8 +488,7 @@ public class MqttService extends Service {
 
 	private void publish(String suffix, String payload, boolean retain) {
 		if (client == null) return;
-		client.publishWith().topic(cfg.topic + "/" + suffix).payload(payload.getBytes(StandardCharsets.UTF_8))
-				.qos(MqttQos.AT_LEAST_ONCE).retain(retain).send();
+		client.publish(cfg.topic + "/" + suffix, payload, retain);
 	}
 
 	private synchronized void scheduleState() {
@@ -586,16 +543,15 @@ public class MqttService extends Service {
 		return o;
 	}
 
-	private void onMessage(Mqtt3Publish message) {
-		String topic = message.getTopic().toString();
-		String payload = new String(message.getPayloadAsBytes(), StandardCharsets.UTF_8).trim();
+	private void onMessage(String topic, String message, boolean retained) {
+		String payload = message.trim();
 		String command = topic.substring(cfg.topic.length() + 1);
 		// The empty message that clears a retained command comes back to us as well.
 		if (payload.isEmpty() && clearing.remove(topic)) return;
 		// A command that was left retained (sent while the TV was off, say) runs once: the device clears it on the
 		// broker first, and does nothing if that fails, so that it can never run again at the next connect.
 		// (Not on this thread: it also delivers the broker's confirmation that clearRetained waits for.)
-		if (message.isRetain()) {
+		if (retained) {
 			worker.execute(() -> {
 				if (clearRetained(topic)) run(command, payload);
 			});
@@ -709,15 +665,10 @@ public class MqttService extends Service {
 	/** Replaces the retained message of the topic with an empty one; false if the broker did not confirm in time. */
 	private boolean clearRetained(String topic) {
 		clearing.add(topic);
-		try {
-			client.publishWith().topic(topic).payload(new byte[0]).qos(MqttQos.AT_LEAST_ONCE).retain(true).send()
-					.get(2, TimeUnit.SECONDS);
-			return true;
-		} catch (Exception e) {
-			clearing.remove(topic);
-			Log.w("minitv", "mqtt: retained command not cleared, not run: " + e);
-			return false;
-		}
+		if (client.publishConfirmed(topic, "", true, 2000)) return true;
+		clearing.remove(topic);
+		Log.w("minitv", "mqtt: retained command not cleared, not run: " + topic);
+		return false;
 	}
 
 	/** The playlist file as text (<base>/playlist) and the visible channels as a list (<base>/channels), both retained. */
@@ -1076,13 +1027,10 @@ public class MqttService extends Service {
 		stopped = true;
 		prefs.edit().putBoolean("clean", true).putString("reason", reason).putLong("stopped_at", System.currentTimeMillis()).apply();
 		Log.i("minitv", "mqtt: stopping, reason: " + reason);
-		try {
-			client.publishWith().topic(cfg.topic + "/status").payload(offline(reason, true).getBytes(StandardCharsets.UTF_8))
-					.qos(MqttQos.AT_LEAST_ONCE).retain(true).send().get(2, TimeUnit.SECONDS);
-			client.disconnect().get(2, TimeUnit.SECONDS);
-		} catch (Exception e) {
-			Log.w("minitv", "mqtt goodbye: " + e);
+		if (client.topic() != null && !client.publishConfirmed(cfg.topic + "/status", offline(reason, true), true, 2000)) {
+			Log.w("minitv", "mqtt goodbye: not confirmed");
 		}
+		client.close();
 	}
 
 	@Override

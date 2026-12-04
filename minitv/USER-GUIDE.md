@@ -121,7 +121,8 @@ To turn the whole feature off (OK then does nothing and nothing is ever fetched)
 
 The TV can be switched, set louder or quieter and watched over MQTT (online or offline, channel, picture, how the
 last shutdown happened). Copy `mqtt.conf.example` to `/sdcard/mqtt.conf`, fill in your broker (HiveMQ Cloud, EMQX
-Cloud, your own with TLS) and restart the TV. Without that file nothing of this exists. Messages can be pushed to the screen too: the picture is dimmed and the text shown in the middle until any key is pressed. Details and topics: README.
+Cloud, your own with TLS) and restart the TV; then install and provision minitunnel, which makes the connection for
+the whole device. Without minitunnel nothing of this exists. Messages can be pushed to the screen too: the picture is dimmed and the text shown in the middle until any key is pressed. Details and topics: README.
 
 Video calls: a relative opens a Jitsi room (for example on `jitsi.hamburg.ccc.de`; set `jitsi-server=` in
 `mqtt.conf`, default `meet.jit.si`, where the relative has to log in first) and sends the room name to the TV over

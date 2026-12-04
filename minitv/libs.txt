@@ -18,9 +18,6 @@ M|com/alphacephei/vosk-android/0.3.75/vosk-android-0.3.75.aar
 M|net/java/dev/jna/jna/5.18.1/jna-5.18.1.aar
 U|https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip
 # remote control over MQTT with TLS (optional feature)
-M|com/hivemq/hivemq-mqtt-client-shaded/1.4.1/hivemq-mqtt-client-shaded-1.4.1.jar
-M|io/reactivex/rxjava2/rxjava/2.2.21/rxjava-2.2.21.jar
-M|org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar
 M|org/jetbrains/annotations/26.1.0/annotations-26.1.0.jar
 # FreeSans Bold, the typeface of all texts (GNU FreeFont, GPLv3 with the font exception: embedding it in a document or app does not make that GPL)
 U|https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip

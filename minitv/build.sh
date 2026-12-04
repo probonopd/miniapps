@@ -15,8 +15,7 @@ mkdir -p "$b/jars"
 for aar in "$lib"/*.aar; do
 	unzip -p "$aar" classes.jar >"$b/jars/$(basename "$aar" .aar).jar"
 done
-cp "$lib"/guava-*.jar "$lib"/failureaccess-*.jar "$lib"/hivemq-mqtt-client-shaded-*.jar \
-	"$lib"/rxjava-*.jar "$lib"/reactive-streams-*.jar "$lib"/annotations-*.jar "$b/jars/"
+cp "$lib"/guava-*.jar "$lib"/failureaccess-*.jar "$lib"/annotations-*.jar "$b/jars/"
 stubs=$lib/android-all-11-robolectric-6757853.jar
 cp_all=$(ls "$b"/jars/*.jar | tr '\n' ':')
 

@@ -392,12 +392,14 @@ and subtitle appear at the bottom for 6 s. The data comes from the public
 
 ## Remote control over MQTT (optional)
 
-`MqttService` (HiveMQ MQTT client 1.4.1, MQTT 3.1.1 over TLS, last will) connects to a broker and lets home
-automation control and watch the TV. It exists only when `/sdcard/mqtt.conf` exists (see `mqtt.conf.example`; the app
-moves the file into its private storage at the first start and deletes it from the card). Works with HiveMQ Cloud,
-EMQX Cloud and any TLS broker; the server certificate and host name are always verified (system trust store, or
-`cafile=` for a private CA). `tls=off` is accepted only for a broker in the local network. Credentials come from the
-file: use a broker user whose ACL is limited to the `topic=`.
+`MqttService` lets home automation control and watch the TV. It does not connect to the broker itself: it goes
+through minitunnel's MQTT gateway on the device (`GatewayLink`, see `minitunnel/DESIGN.md`, "MQTT gateway"), which
+holds the device's one broker connection (TLS, the login, the last will), so that the broker's free connection
+minutes carry about 20 devices. Without minitunnel on the device there is no MQTT. The device topic comes from
+minitunnel, which copied it with the broker login from minitv's `mqtt.conf` when it was provisioned (see
+`mqtt.conf.example`; the app moves the file from `/sdcard` into its private storage at the first start and deletes
+it from the card). minitv itself reads only its own options from that file; use a broker user whose ACL is limited
+to the `topic=`.
 
 Topics below `<topic>`:
 
