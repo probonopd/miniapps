@@ -11,6 +11,7 @@ QUIET_S=7
 BEEP=/data/local/tmp/echowake.beep
 CAPTURE=/data/media/0/wake.pcm
 QUIT_REQUEST=/data/media/0/wake.quit
+SLEEP_REQUEST=/data/media/0/wake.sleep
 VOICE_APPS=/data/media/0/voice-apps
 FULL=$(tinymix "$AMP" | sed -E 's/.*: ([0-9]+).*/\1/')
 # A restart while the amp was muted for a command would otherwise make silence the level to restore.
@@ -22,7 +23,7 @@ IN_CALL=/data/media/0/minicall/in-call
 in_call() { [ -e "$IN_CALL" ] && pidof org.minicall >/dev/null; }
 while in_call; do sleep 1; done
 
-rm -f "$BEEP" "$QUIT_REQUEST"; mknod "$BEEP" p
+rm -f "$BEEP" "$QUIT_REQUEST" "$SLEEP_REQUEST"; mknod "$BEEP" p
 
 # When a call starts, end MicPipe and pryonwake (it does not exit at the end of
 # its input): this script ends with the amp restored, and init starts it again
@@ -65,6 +66,13 @@ CLASSPATH=/system/framework/micpipe.jar runcon u:r:su:s0 app_process /system/bin
                     cut -d'|' -f2 "$VOICE_APPS" | sort -u | while read -r app; do
                         am force-stop "$app"
                     done
+                fi
+                if [ -e "$SLEEP_REQUEST" ]; then
+                    rm -f "$SLEEP_REQUEST"
+                    # "Ausschalten" (minitv): Android's own sleep, display off and the TV stopped, for the least
+                    # power; only root may start it. A channel said after the wake word wakes the Echo again.
+                    input keyevent KEYCODE_SLEEP
+                    log -t echowake "asleep on request"
                 fi
             ) &
             UNMUTE=$!

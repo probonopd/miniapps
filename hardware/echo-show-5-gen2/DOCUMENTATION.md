@@ -505,6 +505,27 @@ patched in `BTM_BleSetScanParams`, kept in `/data/minible` and bind-mounted over
 Everything, including how the patch was found, a first attempt that lost every connectable device, how it was
 checked with the HCI log, and queries for the log: [BLE.md](BLE.md).
 
+## 10d. Display off and power (2026-12-02)
+
+`echoscreen` (init service, `echoscreen/`, installed with `scripts/install-echoscreen.sh`) darkens the display for
+minitv's "Bildschirm aus": the backlight goes to 0 while panel, touch and Android keep running. Android itself
+therefore never sees a screen-off and never applies its own savings for it. Doze does not help either: it needs a
+device on battery, and the Echo is always plugged in (`dumpsys deviceidle`: light and deep idle disabled).
+
+What happens while the display is dark:
+
+- **CPU**: echoscreen sets the `powersave` governor (600 MHz instead of `interactive` up to 1300 MHz) and puts back
+  the previous governor when the display comes on. A restart of echoscreen also puts back `interactive`.
+- **Cores**: MediaTek's hotplug (`/proc/hps`) switches cores on and off by load by itself; with the display off it
+  ran 2 of 4. At 600 MHz the load roughly doubles and it brings a third core online. Lower clock means lower voltage,
+  so this is very likely a net saving, but there is no power sensor to prove it; a wall meter is needed.
+- **WLAN**: power save is already on (`iw dev wlan0 get power_save`: on). MediaTek's stronger mode
+  (`iwpriv wlan0 set_power_mode`) would add latency for adb and minitunnel and was left alone.
+
+The largest CPU users with the display off are the BLE helper (about 9 % of a core) and Android's Bluetooth
+process (about 7 %), from the 50-150 advertisements a second a continuous passive scan delivers (BLE.md). A lower
+background duty cycle would cut that most, at the cost of fewer signal readings per minute.
+
 ## 11. ADB access and security
 
 - The boot image makes adbd run as **root** with no key authorization

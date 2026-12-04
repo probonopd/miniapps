@@ -97,10 +97,29 @@ within 30 seconds block the app's scans for a while.
 
 ### 2.5 The log
 
-`/data/minible/ble.db` (SQLite, directory mode 700, root only), written once a minute in one transaction to
-spare the flash, pruned to 7 days once an hour. Android 7's SQLite is 3.9: no upsert, so rows are updated and
-inserted where nothing was updated. A changed schema raises `VERSION` in `BleLog.java`; an older database is then
-started anew.
+`/data/minible/ble.db` (SQLite, directory mode 700, root only), pruned to 7 days once an hour. A changed schema
+raises `VERSION` in `BleLog.java`; an older database is then started anew. About 6.6 MB a day of data, so about
+45-50 MB after a week, where it stays (freed pages are reused).
+
+Writing spares the Echo's eMMC (8 GB, not replaceable; its own wear estimate read 0-10 % used on 2026-12-02). The
+first version wrote every minute, updated every open advertisement run in place and kept two indexes on the changing
+"last seen" column: about 31 MB written per hour (`write_bytes` in `/proc/PID/io`) for 0.3 MB of data per hour.
+Now:
+
+- one transaction every 15 minutes, with finished minutes only (each minute's row is written once);
+- an advertisement run is written once, when it has ended (5 minutes of silence); one that goes on longer is saved
+  every hour, so that a crash loses at most that much of it;
+- a write-ahead log instead of the rollback journal (appends, no copy of every changed page) with
+  `synchronous = NORMAL`;
+- one index on `payload` (`key`, for a device's details) instead of two that every update rewrote;
+- the app's queries (once a minute while it is open) see what is still only in memory: it is written inside a
+  transaction that is rolled back, so the flash never sees it.
+
+On termination: init stops a service with SIGKILL, and an `app_process` program gets no shutdown broadcast. So the
+helper writes everything when `sys.shutdown.requested` appears (Android sets it at the start of every shutdown and
+reboot, many seconds before processes are killed), and `install-blescan.sh` creates `/data/minible/flush` and waits
+until the helper has written and removed it before it stops the service. A crash or a power cut loses at most 15
+minutes; the app counts them as not listened (THEORY.md, coverage), so they never look like devices leaving.
 
 | Table | Rows | Purpose |
 |---|---|---|
@@ -335,7 +354,7 @@ The Bluetooth radio must be on (`privacy-hardening.sh` keeps it on unless `--dis
 ## 9. Asking the log
 
 Pull it as in [2.5](#25-the-log), then for example with `sqlite3 ble.db`. Times are Unix seconds; `minute` is
-seconds / 60. The log is written once a minute, so the last minute may be missing.
+seconds / 60. The file holds what was written up to the last 15-minute write; the app sees the rest too.
 
 Which devices were heard in the last hour, how often and how strongly:
 

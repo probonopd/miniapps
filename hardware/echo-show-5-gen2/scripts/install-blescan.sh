@@ -10,6 +10,14 @@ require_booted
 
 "$ROOT_DIR/blescan/build.sh"
 
+# init stops a service with SIGKILL: ask the helper to write its log first, and wait until it did (it looks every 5 s).
+if [ "$(dsh 'getprop init.svc.blescan')" = running ]; then
+    dsh 'touch /data/minible/flush'
+    for i in $(seq 1 10); do
+        [ "$(dsh 'ls /data/minible/flush 2>/dev/null')" ] || break
+        sleep 1
+    done
+fi
 dsh 'stop blescan' >/dev/null 2>&1 || true
 remount_rw
 adbs push "$ROOT_DIR/blescan/blescan.jar" /system/framework/blescan.jar >/dev/null
