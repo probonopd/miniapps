@@ -1,0 +1,13 @@
+file	name	iban	amount	reference	notes
+atgp.png	Max Mustermann	DE88200800000970375700	571,04	RE-20190121/507	small footer; footer IBAN in light gray; Kontoinhaber printed is Max Mustermann; BIC COBADEFFXXX; recipient = printed Kontoinhaber (by rule: holder next to IBAN)
+i1-comfort.png	Lieferant GmbH	DE08700901001234567890	529,87	2013-471102	bank box at bottom; reference is the Referenz (bitte bei Zahlung angeben); invoice number 471102; skonto text printed; name from letterhead
+i1-sepa.png	Lieferant GmbH	DE08700901001234567890	529,87	2014-471102	lastschrift; debtor IBAN DE21860000000086001055 also printed and must NOT be taken as payee; Glaeubiger-ID DE98ZZZ09999999999; Mandatsreferenz REF A-123
+konik.png	Acme GmbH	DE34501900000012345678	1.589,80	42	small footer; IBAN grouped in 4s in footer; reference is Rechnung Nr. 42
+mustang-gnuacc.png	Max Mustermann	DE88200800000970375700	571,04	RE-20170509/505	small footer; footer IBAN in light gray; Kontoinhaber printed is Max Mustermann; recipient = printed Kontoinhaber (by rule: holder next to IBAN)
+i2-physio.png	Tanja Tinder	DE02120300000000202051	380,00		page 2 of 2; name is Kontoname; invoice number R18-31 only on page 1; tax-free (UStG 4 Nr. 14); stylesheet rendering of e-invoice
+i2-kfz.png			440,00		page 2 of 2; IBAN inside running text; payee name only on page 1; Offene Zahlungen 220,00 printed above Zahlbetrag 440,00 (Zahlbetrag taken); lastschrift offered as alternative; printed IBAN DE75123456780000001234 fails the IBAN checksum: must not be taken
+zf-haftpflicht.png		DE89370400440532013000	107,72		page 2 of 2; payee name and invoice number only on page 1; IBAN as bare field; due 15.03.2026
+zf-kleinunt.png		DE12500105170648489890	1,00		page 2 of 2; Kontoname is the literal placeholder kontoInhaber; invoice number 123 and reference 991-01484-64 only on page 1; BIC COBADEFXXX; printed Kontoname is the placeholder "kontoInhaber", no real name
+zf-gutschrift.png	Lieferant GmbH	DE89370400440532013000	529,87		gutschrift (credit note, no real payment to make); page 2 of 2; invoice number 471102 only on page 1
+zf-sepa-pre.png			529,87		lastschrift; page 2 of 2; only the buyer IBAN DE75512108001245126199 is printed (Kaeufer-IBAN) and must NOT be taken as payee; Glaeubiger-ID and Mandatsreferenz REF A-123 on page 1
+zf-physio.png	Tanja Schneider	DE75512108001245126199	380,00		page 2 of 2; name is Kontoname; invoice number R25-31 only on page 1; due 21.06.2026; tax-free (UStG 4 Nr. 14)

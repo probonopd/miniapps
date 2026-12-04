@@ -1,0 +1,10 @@
+# url-base|path (all downloads of the build; sha256 pinned in libs.sha256)
+G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
+M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
+# ZXing (Apache-2.0): reads GiroCodes printed on invoices and draws ours
+M|com/google/zxing/core/3.5.3/core-3.5.3.jar
+# Tesseract's German model, the fast variant (Apache-2.0): 1.5 MB, a few seconds per photo on a phone
+U|https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata
+# OCR-B, the font the German transfer form is to be filled in (DIN EN 14603): Matthew Skala's build of Norbert
+# Schwarz's Metafont source (public domain and a permissive license), as Debian packages it
+U|https://deb.debian.org/debian/pool/main/f/fonts-ocr-b/fonts-ocr-b_0.3.1~dfsg-1_all.deb

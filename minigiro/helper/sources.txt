@@ -1,0 +1,3 @@
+# name|url (sha256 pinned in sources.sha256)
+leptonica|https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+tesseract|https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz

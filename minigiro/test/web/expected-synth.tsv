@@ -1,0 +1,8 @@
+file	name	iban	amount	reference	notes
+synth-maler-girocode.png	Malermeister Jörg Großmann e.K.	DE98701500000001000124	784,81	Rechnung 2026-1147	girocode utf-8, umlauts
+synth-stadtwerke-latin1.png	Stadtwerke Südstadt GmbH	DE93600501010002000462	126,29	FW-26-004711	girocode iso-8859-1, umlauts
+synth-zahlungserinnerung.png	Buchhandlung Seitenwind GmbH	DE86370400440532014800	64,90	B-88213	mahnung, no fees
+synth-mahnung-gebuehren.png	Elektro Brandt & Söhne OHG	DE41100500000190000006	1.273,80	Rechnung 7731	mahnung with fees
+synth-inkasso.png	Hanse Inkasso GmbH Treuhandkonto	DE67200505500001234509	466,35	RF18539007547034	inkasso, holder label, rf
+synth-arzt-zwei-konten.png	Dr. med. Sabine Völker	DE88660501010000108001|DE77661900000002004003	25,64	PL-2026-03318	two accounts (either is right), holder label
+synth-strom-nachzahlung.png	Energieversorgung Mainland GmbH	DE46500502010000200006	131,44	JA-2026-551203	nachzahlung; instalments by debit mentioned
