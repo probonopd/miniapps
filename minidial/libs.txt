@@ -1,0 +1,6 @@
+# url-base|path (all downloads of the build; sha256 pinned in libs.sha256)
+G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
+M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
+# Tesseract's German and English models, the fast variants (Apache-2.0): invitations come in both languages
+U|https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata
+U|https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
