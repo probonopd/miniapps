@@ -127,8 +127,9 @@ when the signaling itself is authenticated.
 - **Every tunnel is logged on the device** (logcat, tag `minitunnel`, and `/data/minitunnel/tunnel.log`): the
   time, the owner key's fingerprint, direct or relayed, how long and how many bytes. Not on MQTT: everyone with
   the broker login would see it.
-- **Off switch**: the file `/data/minitunnel/disabled` stops the service from answering anything (set and removed
-  only from a shell on the device). `authorized_keys` empty has the same effect.
+- **Off switch**: the file `/data/minitunnel/disabled` stops the service from answering any tunnel request (set and
+  removed only from a shell on the device). `authorized_keys` empty has the same effect. The MQTT gateway (below)
+  keeps running: switching remote access off must not cut the device's own apps from the broker.
 - **Revocation**: removing a key from `authorized_keys` takes effect for the next request; a running tunnel of that
   key is closed within one minute (the service rereads the file).
 
@@ -161,7 +162,80 @@ when the signaling itself is authenticated.
 - No password logins, no "accept any key the first time", no remote adding of keys.
 - No TURN or relay server of our own; the broker relay carries only end-to-end encrypted data.
 - No access to anything but the device's own adb.
-- No retained MQTT messages, no tunnel events on MQTT, no command to start or stop a tunnel from Home Assistant.
+- No retained MQTT messages for tunnels, no tunnel events on MQTT, no command to start or stop a tunnel from Home
+  Assistant. (The gateway's clients retain their own state; that is theirs, not the tunnel's.)
+
+## MQTT gateway for the device's own apps (agreed with the owner 2026-12-04)
+
+### Why
+
+The broker is EMQX Cloud Serverless. Its free plan carries 1,000,000 connection minutes a month; one connection
+that is always up uses 43,200 (30 days) to 44,640 (31 days). Without a gateway an Echo holds three connections
+(minitv, minicall, minitunnel), so about 7 devices fit; with one connection per device, 22 do. The owner plans about
+20 devices. When the free minutes or the free traffic (1 GB a month) run out, the broker stops for every device,
+unless a spend limit above 0 is set in the EMQX console (recommended: a few dollars, "remind me and keep billing").
+Limits that also apply to the shared connection: 10 publishes per second and 10 subscriptions per client.
+
+minitunnel is on every managed device, holds a connection anyway and runs from boot on, independent of any app.
+So it carries the other apps' MQTT too. One way for every app, no second code path: an app on a device without
+minitunnel has no MQTT.
+
+### How
+
+`minitunnel serve` listens on the abstract Unix socket `@minitunnel-mqtt` on the device. Clients speak JSON, one
+object per line, both ways:
+
+| From the client | Meaning |
+|---|---|
+| `{"op":"hello","name":"minitv"}` | first line; the name goes into the log |
+| `{"op":"pub","topic":T,"payload":S,"retain":B,"id":N}` | publish (QoS 1); with `id`, an `ack` follows |
+| `{"op":"sub","topic":F}` | subscribe (QoS 1); matching messages come as `msg` |
+| `{"op":"will","topic":T,"payload":S,"retain":B,"device":B}` | published by the gateway when this client goes away without `bye`; with `device`, also the will of the gateway's own broker connection |
+| `{"op":"bye"}` | a clean end: no will |
+
+| From the gateway | Meaning |
+|---|---|
+| `{"op":"hello","topic":D,"connected":B}` | D is the device topic (minitv's), the one source of it |
+| `{"op":"state","connected":B}` | the broker connection went up or down; after up, a client sends its state again |
+| `{"op":"msg","topic":T,"payload":S,"retain":B}` | a message for one of the client's subscriptions |
+| `{"op":"ack","id":N,"ok":B,"error":S}` | the broker confirmed (or not) the publish with that id |
+
+Payloads are UTF-8 text (all our apps send text or JSON).
+
+Rules:
+
+- **Who may connect**: the peer's uid (`SO_PEERCRED`) must be root (the device's own root helpers, such as blescan)
+  or the uid of one of the packages in `config.json` (`gateway.packages`, default `org.minitv`). The service reads
+  the uids from `/data/system/packages.list` while it is still root at its start, then drops to its own uid as
+  before (on the Echo too, the way the Magisk module already starts it). A package installed later is accepted
+  after the next start of the service (an app update keeps its uid).
+- **Which topics**: below the device topic and below the Home Assistant discovery prefix (`gateway.discovery`,
+  default `homeassistant`), nothing else, no wildcards in `pub`. Never `<device>/tunnel/...`: the tunnel's
+  signaling stays out of reach of the apps, both ways.
+- **The device's last will**: MQTT has one per connection. The gateway's connection carries the will a client
+  marks as the device's (`device` true) (minitv's `<device>/status` "offline"); it is kept in `will.json` in the service's
+  directory, so that it is in place from the first connect after a start. A client's own will is published by the
+  gateway when that client disconnects without `bye`.
+- **No queue**: while the broker is away, `pub` fails (ack with ok false); clients keep their state and send it
+  again on `state` connected. Retained messages carry the state across.
+- **Failure isolation**: each client is served by its own goroutine, which recovers from a panic and closes only
+  that client; a client that does not read is closed when its queue (100 lines) is full. The tunnel code shares
+  nothing with it but the broker connection.
+- **Logging**: connects, refusals and errors of clients (not their messages) in logcat and `tunnel.log`.
+
+On the Echo the service runs in the SELinux domain `su` (before: `adbd`; both are permissive on this boot image):
+apps may connect to sockets of `su` processes through the rule jdwpallow loads at boot, and to those of `adbd` not.
+On the Magisk devices the service runs in Magisk's domain; whether apps may connect there is to be checked on the
+projector before minitv moves there.
+
+### Clients, in this order
+
+1. blescan (root, Echo): `<device>/scale`, retained, after each new weigh-in or battery reading and after every
+   `state` connected: `{"battery": "ok", "weighins": [{"time": unix seconds, "weight": kg, "battery": "ok"}, ...]}`,
+   the 10 newest, newest first, empty weigh-ins left out; each with the battery state of the session that read it.
+2. minitv: its whole MQTT (status, state, telemetry, discovery, set/cmd) goes through the gateway; its own
+   connection, its MQTT library and the broker login in its `mqtt.conf` go. Its other settings stay there.
+3. Later, if wanted: minicall (its signaling also subscribes; it would then need the gateway on phones too).
 
 ## The remaining risk, said plainly
 
@@ -176,7 +250,7 @@ when the signaling itself is authenticated.
 
 | Part | What |
 |---|---|
-| `minitunnel/` | Go module: `cmd/minitunnel` (one binary: `serve`, `keygen`, `provision`, `<device> shell/install/push/pull/adb/self-update`), `internal/signal` (signed messages, replay check), `internal/link` (ICE, DTLS data channel, relay with Noise), `internal/mqtt` |
+| `minitunnel/` | Go module: `cmd/minitunnel` (one binary: `serve`, `keygen`, `provision`, `<device> shell/install/push/pull/adb/self-update`), `internal/signal` (signed messages, replay check), `internal/link` (ICE, DTLS data channel, relay with Noise), `internal/broker`, `internal/gateway` (the apps' MQTT) |
 | `minitunnel/deploy.sh` | builds our APKs (or takes release APKs) and installs them on the named devices through minitunnel |
 | `hardware/echo-show-5-gen2/` | `.rc` file, firewall allow-list entry for the service's uid, documentation |
 | projector | the same, once its adb on loopback and root for provisioning are checked |

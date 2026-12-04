@@ -97,11 +97,6 @@ func serve(args []string) error {
 	uid := fs.Int("uid", -1, "run as this uid (when started as root by something other than init)")
 	gids := fs.String("gids", "", "with --uid: the groups, the first one primary, comma separated")
 	fs.Parse(args)
-	if *uid >= 0 {
-		if err := dropRoot(*uid, *gids); err != nil {
-			return err
-		}
-	}
 	// Installed but not provisioned yet: wait quietly instead of failing (init would restart it every few seconds).
 	for logged := false; ; {
 		if _, err := os.Stat(filepath.Join(*dir, device.ConfigFile)); err == nil {
@@ -118,6 +113,13 @@ func serve(args []string) error {
 		}
 		time.Sleep(30 * time.Second)
 	}
+	// The apps that may use the gateway: Android's package list is readable by root only, so before dropping it.
+	appUIDs, uidErr := device.AppUIDs(*dir)
+	if *uid >= 0 {
+		if err := dropRoot(*uid, *gids); err != nil {
+			return err
+		}
+	}
 	var out io.Writer = os.Stderr
 	if androiddns.OnAndroid() {
 		out = androiddns.Logcat{}
@@ -129,6 +131,11 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	if uidErr != nil {
+		// Started without root (the package list is unreadable then): only root helpers get in.
+		fmt.Fprintf(out, "minitunnel: gateway: no app may connect: %v\n", uidErr)
+	}
+	s.SetAppUIDs(appUIDs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	return s.Run(ctx)
@@ -371,6 +378,11 @@ func connect(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay b
 	}
 	if out, err := exec.Command("adb", "connect", t.Addr).CombinedOutput(); err != nil || !strings.Contains(string(out), "connected") {
 		t.Close()
+		// The same device connected over the LAN makes adb connect through the tunnel fail without saying why.
+		if lan, ferr := client.FindConnected(ctx, client.RunADB, d, t.Addr); ferr == nil && lan != "" {
+			return nil, fmt.Errorf("%s is already connected to this PC's adb server as %s: use that (adb -s %s ...), "+
+				"or run adb disconnect %s first", d.Name, lan, lan, lan)
+		}
 		return nil, fmt.Errorf("adb connect %s: %s %v", t.Addr, strings.TrimSpace(string(out)), err)
 	}
 	// The adb transport needs a moment to come up after connect.

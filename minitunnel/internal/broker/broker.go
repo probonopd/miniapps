@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MIT
 
-// Package broker is minitunnel's connection to the MQTT broker that a device's minitv already uses. It only
-// carries signed signaling (package signal), so it trusts nothing it receives; TLS protects the login, not the
-// tunnel.
+// Package broker is minitunnel's connection to the MQTT broker that a device's minitv already uses. Its own
+// traffic is signed signaling (package signal), so it trusts nothing it receives; TLS protects the login, not the
+// tunnel. On a device the same connection also carries the apps' MQTT (package gateway).
 package broker
 
 import (
@@ -90,9 +90,31 @@ type Client struct {
 	c mqtt.Client
 }
 
-// Connect logs in; clientID tells the PC and the device apart in the broker's list. onConnect runs after every
-// (re)connect, in its own goroutine: the subscriptions belong there, because a clean session forgets them.
+// Will is a last will: the broker publishes it when the connection breaks without a goodbye.
+type Will struct {
+	Topic   string `json:"topic"`
+	Payload string `json:"payload"`
+	Retain  bool   `json:"retain"`
+}
+
+// Options for ConnectWith.
+type Options struct {
+	// Runs after every (re)connect, in its own goroutine: the subscriptions belong there, because a clean session
+	// forgets them.
+	OnConnect func(*Client)
+	// Runs when the connection is lost (the library then reconnects by itself).
+	OnLost func()
+	Will   *Will
+}
+
+// Connect logs in; clientID tells the PC and the device apart in the broker's list. onConnect: see Options.
 func Connect(cfg Config, clientID string, onConnect func(*Client)) (*Client, error) {
+	return ConnectWith(cfg, clientID, Options{OnConnect: onConnect})
+}
+
+// ConnectWith is Connect with a last will and a callback for a lost connection.
+func ConnectWith(cfg Config, clientID string, o Options) (*Client, error) {
+	onConnect := o.OnConnect
 	cl := &Client{}
 	scheme := "ssl"
 	opts := mqtt.NewClientOptions()
@@ -125,7 +147,15 @@ func Connect(cfg Config, clientID string, onConnect func(*Client)) (*Client, err
 	opts.SetKeepAlive(60 * time.Second)
 	opts.SetOrderMatters(false)
 	opts.SetConnectionAttemptHandler(func(_ *url.URL, tc *tls.Config) *tls.Config { return tc })
-	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) { logf("broker connection lost: %v", err) })
+	if o.Will != nil {
+		opts.SetBinaryWill(o.Will.Topic, []byte(o.Will.Payload), 1, o.Will.Retain)
+	}
+	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+		logf("broker connection lost: %v", err)
+		if o.OnLost != nil {
+			o.OnLost()
+		}
+	})
 	opts.SetReconnectingHandler(func(mqtt.Client, *mqtt.ClientOptions) { logf("broker: reconnecting") })
 	opts.SetOnConnectHandler(func(mqtt.Client) {
 		logf("broker connected")
@@ -162,6 +192,30 @@ func (cl *Client) Subscribe(topic string, handle func(payload []byte)) error {
 	})
 	if !t.WaitTimeout(20 * time.Second) {
 		return errors.New("subscribe: no answer from the broker")
+	}
+	return t.Error()
+}
+
+// SubscribeAll delivers every message on filter, retained ones too, with its topic (on the client's goroutine:
+// handle must not block long).
+func (cl *Client) SubscribeAll(filter string, handle func(topic string, payload []byte, retained bool)) error {
+	t := cl.c.Subscribe(filter, 1, func(_ mqtt.Client, m mqtt.Message) {
+		handle(m.Topic(), m.Payload(), m.Retained())
+	})
+	if !t.WaitTimeout(20 * time.Second) {
+		return errors.New("subscribe: no answer from the broker")
+	}
+	return t.Error()
+}
+
+// PublishRetained sends a message that the broker keeps (retain true) or not, and waits for its confirmation.
+func (cl *Client) PublishRetained(topic string, payload []byte, retain bool) error {
+	if !cl.c.IsConnectionOpen() {
+		return errors.New("publish: not connected to the broker")
+	}
+	t := cl.c.Publish(topic, 1, retain, payload)
+	if !t.WaitTimeout(20 * time.Second) {
+		return errors.New("publish: no answer from the broker")
 	}
 	return t.Error()
 }

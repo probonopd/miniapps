@@ -1,10 +1,14 @@
-# minitunnel: adb from anywhere through a direct encrypted connection (see minitunnel/DESIGN.md of miniapps).
-# Not root: its own uid 2970, which has no name and no other user on this device (2950 is Qualcomm's qcom_diag
-# here), allowed out by amazonblock; group inet for network sockets. It reaches only adbd on loopback. adbd is a
-# permissive SELinux domain on this boot image (see amazonblock.rc), like echowake.
-service minitunnel /system/bin/minitunnel serve --dir /data/minitunnel
-    user 2970
-    group 2970 3003
+# minitunnel: adb from anywhere through a direct encrypted connection, and the MQTT gateway of the device's apps
+# (see minitunnel/DESIGN.md of miniapps). It starts as root only to read which uids the apps have
+# (/data/system/packages.list), then drops to its own uid 2970 (which has no name and no other user on this device;
+# 2950 is Qualcomm's qcom_diag here), allowed out by amazonblock, with group inet for network sockets, before it
+# connects anywhere. It reaches only adbd on loopback. SELinux domain su (permissive on this boot image, like adbd
+# before): apps may connect to the gateway's socket only in su, through the rule jdwpallow loads. Init cannot start
+# a service in su directly (the policy has no transition for it), so it starts in adbd and runcon moves it, as for
+# blescan.
+service minitunnel /system/bin/runcon u:r:su:s0 /system/bin/minitunnel serve --dir /data/minitunnel --uid 2970 --gids 2970,3003
+    user root
+    group root
     disabled
     seclabel u:r:adbd:s0
 

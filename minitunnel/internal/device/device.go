@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/probonopd/miniapps/minitunnel/internal/broker"
+	"github.com/probonopd/miniapps/minitunnel/internal/gateway"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
 	"github.com/probonopd/miniapps/minitunnel/internal/signal"
@@ -43,8 +44,33 @@ var (
 
 // Config is what provisioning writes to the service's directory.
 type Config struct {
-	Broker broker.Config `json:"broker"`
-	STUN   []string      `json:"stun"`
+	Broker  broker.Config `json:"broker"`
+	STUN    []string      `json:"stun"`
+	Gateway GatewayConfig `json:"gateway"`
+}
+
+// GatewayConfig: which apps may use the broker connection (root may always), and the discovery prefix they may
+// publish below (DESIGN.md, "MQTT gateway").
+type GatewayConfig struct {
+	Packages  []string `json:"packages,omitempty"`
+	Discovery string   `json:"discovery,omitempty"`
+}
+
+// GatewayAddress is where the apps connect (a variable for the tests only).
+var GatewayAddress = gateway.Address
+
+func (g GatewayConfig) packages() []string {
+	if len(g.Packages) == 0 {
+		return []string{"org.minitv"}
+	}
+	return g.Packages
+}
+
+func (g GatewayConfig) discovery() string {
+	if g.Discovery == "" {
+		return "homeassistant"
+	}
+	return g.Discovery
 }
 
 // Files in the service's directory.
@@ -58,6 +84,8 @@ const (
 	// Written when the broker connection is up, with the running binary's SHA-256: an update counts as done only
 	// when the new binary has written it (minitunnel-update.sh rolls back otherwise).
 	HealthyFile = "healthy"
+	// The device's last will, as an app (minitv) gave it, for the broker connection from its start on.
+	WillFile = "will.json"
 )
 
 // Service is the running device side.
@@ -68,8 +96,13 @@ type Service struct {
 	guard  signal.ReplayGuard
 	logger *log.Logger
 	// The one tunnel at a time; held only while renewed (lease.go).
-	lease  *lease
-	client *broker.Client
+	lease *lease
+	// The broker connection; replaced when the device's last will changes (MQTT fixes it at connect).
+	clientMu sync.Mutex
+	client   *broker.Client
+	gw       *gateway.Gateway
+	// The apps that may use the gateway, by uid (read while the service was still root; see AppUIDs).
+	appUIDs map[int]string
 	// Refused requests are counted and logged at most once a minute, so that a flood does not fill the log.
 	refusedMu   sync.Mutex
 	refused     int
@@ -130,6 +163,28 @@ func leaseTime() time.Duration {
 	return 3 * Recheck
 }
 
+// AppUIDs finds the uids of the packages the gateway lets in, from Android's package list, which only root (and
+// system) can read: serve calls it before it drops root.
+func AppUIDs(dir string) (map[int]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, ConfigFile))
+	if err != nil {
+		return nil, err
+	}
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
+	}
+	f, err := os.Open(gateway.PackagesList)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return gateway.UIDs(f, cfg.Gateway.packages()), nil
+}
+
+// SetAppUIDs tells the service which uids AppUIDs found.
+func (s *Service) SetAppUIDs(uids map[int]string) { s.appUIDs = uids }
+
 // PublicKey is the device's key, for pinning on the PC.
 func (s *Service) PublicKey() ed25519.PublicKey { return s.key.Public().(ed25519.PublicKey) }
 
@@ -137,22 +192,93 @@ func (s *Service) PublicKey() ed25519.PublicKey { return s.key.Public().(ed25519
 func (s *Service) Run(ctx context.Context) error {
 	broker.Logger = s.logger
 	s.logger.Printf("started, key %s, topic %s", keys.Fingerprint(s.PublicKey()), s.cfg.Broker.Requests())
-	cl, err := broker.Connect(s.cfg.Broker, "minitunnel-device", func(cl *broker.Client) {
-		if err := cl.Subscribe(s.cfg.Broker.Requests(), s.request); err != nil {
-			s.logger.Printf("subscribe: %v", err)
-			return
+	s.gw = gateway.New(s.cfg.Broker.Topic, s.cfg.Gateway.discovery(), s.allowed, s.broker, s.deviceWill, s.logger)
+	for uid, name := range s.appUIDs {
+		s.logger.Printf("gateway: %s (uid %d) may connect", name, uid)
+	}
+	if err := s.connect(); err != nil {
+		return err
+	}
+	ln, err := net.Listen("unix", GatewayAddress)
+	if err != nil {
+		return fmt.Errorf("gateway: %w", err)
+	}
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	go s.gw.Serve(ln)
+	<-ctx.Done()
+	s.conn().Close()
+	return nil
+}
+
+// connect makes the broker connection, with the device's last will when an app has given one.
+func (s *Service) connect() error {
+	var will *broker.Will
+	if data, err := os.ReadFile(filepath.Join(s.dir, WillFile)); err == nil {
+		var w broker.Will
+		if json.Unmarshal(data, &w) == nil && s.gw.Allowed(w.Topic) {
+			will = &w
 		}
-		if sum, err := SelfSum(); err == nil {
-			os.WriteFile(filepath.Join(s.dir, HealthyFile), []byte(sum+"\n"), 0o644)
-		}
+	}
+	cl, err := broker.ConnectWith(s.cfg.Broker, "minitunnel-device", broker.Options{
+		Will: will,
+		OnConnect: func(cl *broker.Client) {
+			if err := cl.Subscribe(s.cfg.Broker.Requests(), s.request); err != nil {
+				s.logger.Printf("subscribe: %v", err)
+				return
+			}
+			if sum, err := SelfSum(); err == nil {
+				os.WriteFile(filepath.Join(s.dir, HealthyFile), []byte(sum+"\n"), 0o644)
+			}
+			s.gw.SetConnected(true)
+		},
+		OnLost: func() { s.gw.SetConnected(false) },
 	})
 	if err != nil {
 		return err
 	}
+	s.clientMu.Lock()
 	s.client = cl
-	<-ctx.Done()
-	cl.Close()
+	s.clientMu.Unlock()
 	return nil
+}
+
+func (s *Service) conn() *broker.Client {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	return s.client
+}
+
+func (s *Service) broker() gateway.Broker { return s.conn() }
+
+func (s *Service) allowed(uid int) bool {
+	_, ok := s.appUIDs[uid]
+	return uid == 0 || ok
+}
+
+// deviceWill keeps an app's device will and, when it is new, connects again so that the broker has it: MQTT takes
+// the will only at connect. An app gives the same will at every start, so this happens once.
+func (s *Service) deviceWill(w broker.Will) {
+	data, err := json.Marshal(w)
+	if err != nil {
+		return
+	}
+	p := filepath.Join(s.dir, WillFile)
+	if old, err := os.ReadFile(p); err == nil && string(old) == string(data) {
+		return
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		s.logger.Printf("gateway: %s: %v", WillFile, err)
+		return
+	}
+	s.logger.Printf("gateway: new device will on %s, connecting again", w.Topic)
+	s.conn().Close()
+	s.gw.SetConnected(false)
+	if err := s.connect(); err != nil {
+		s.logger.Printf("gateway: reconnect: %v", err)
+	}
 }
 
 // SelfSum is the SHA-256 of the running binary (what an update compares).
@@ -246,7 +372,7 @@ func (s *Service) reply(req signal.Body, to ed25519.PublicKey, b signal.Body) {
 	b.To = keys.Encode(to)
 	msg, _, err := signal.Seal(s.key, b, time.Now())
 	if err == nil {
-		err = s.client.Publish(s.cfg.Broker.Replies(req.Session), msg)
+		err = s.conn().Publish(s.cfg.Broker.Replies(req.Session), msg)
 	}
 	if err != nil {
 		s.logger.Printf("reply %s: %v", req.Session[:8], err)

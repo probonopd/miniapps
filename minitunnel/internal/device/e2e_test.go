@@ -61,6 +61,8 @@ func fakeADB(t *testing.T) {
 	}
 	t.Cleanup(func() { ln.Close() })
 	device.ADBAddress = ln.Addr().String()
+	// Not the real gateway's address: a device's service may be running on the machine of the test.
+	device.GatewayAddress = fmt.Sprintf("@minitunnel-mqtt-test-%d", os.Getpid())
 	go func() {
 		for {
 			c, err := ln.Accept()
