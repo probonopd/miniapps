@@ -329,7 +329,45 @@ public final class MinibleTest {
 				// Chance: 2 coincidences among few events over a long time are noteworthy, among many events they are not.
 		check(Together.poissonTail(0.01, 2) < 0.001 && Together.poissonTail(2.0, 2) > 0.5, "Poisson tail");
 
-				System.out.println(failed == 0 ? "all passed" : failed + " failed");
+				// A phone rotating its address every 15 minutes at full strength, carried in and out at the ends: its
+		// address changes are no edges, the stay's ends fade.
+		java.util.List<Motion.Stay> rotating = new java.util.ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			long f = 6000 + i * 900;
+			rotating.add(new Motion.Stay(f, f + 890, i == 0 ? -88 : -70, i == 7 ? -89 : -70, -70));
+		}
+		rotating.add(new Motion.Stay(30000, 36000, -87, -90, -71));
+		check(Motion.verdict(rotating, mc) == Motion.Verdict.MOVES, "address changes inside a stay are no edges");
+		java.util.List<Motion.Stay> faint = java.util.Arrays.asList(new Motion.Stay(6000, 12000, -93, -94, -92),
+				new Motion.Stay(30000, 40000, -93, -92, -93));
+		check(Motion.verdict(faint, mc) == Motion.Verdict.UNKNOWN, "too faint to fade: no verdict");
+
+		// Habits count only days the log listened in: events on a day it did not are not "of" anything.
+		java.util.List<Long> ev2 = new java.util.ArrayList<>(ev);
+		ev2.add(-(monday + 7 * day + 8 * 3600 + 30 * 60));
+		java.util.List<Routine.Habit> h2 = Routine.habits(ev2, listened, utc);
+		check(h2.size() == 1 && h2.get(0).days <= h2.get(0).ofDays, "days never more than the listened days");
+
+				// A MiBeacon frame as the helper hands it on once decrypted: encryption bit cleared, objects in the clear.
+		r = Decoder.decode("0201060e1695fe40584c0407064c02123400");
+		check(has(r, "MiBeacon object 0x4C06: 1234"), "decrypted MiBeacon objects listed");
+		r = Decoder.decode("0f1695fe3058044c00xxxxxxxxxxxx08");
+		check(has(r, "MiBeacon: no data (unpaired or announcing itself)"), "unpaired MiBeacon");
+		r = Decoder.decode("0f1695fe40505b0101" + "0d1004" + "e600" + "f401");
+		check(has(r, "MiBeacon: 23.0 °C, 50.0 %"), "MiBeacon temperature and humidity");
+
+				// A decrypted S200 reading: profile 1, 72.35 kg (7235 = 0x1C43, little-endian).
+		r = Decoder.decode("101695fe4059044c05" + "164e05" + "01431c0000");
+		check(r.category == Category.SENSOR && has(r, "Scale: 72.35 kg, profile 1"), "S200 weight");
+
+				// Two people 20 kg apart, one drifting by 3 kg, an empty weigh-in.
+		int[] who = Weighers.assign(new int[] {8700, 8650, 6700, 0, 8900, 6600, 9000});
+		check(java.util.Arrays.equals(who, new int[] {0, 0, 1, -1, 0, 1, 0}), "weighers: "
+				+ java.util.Arrays.toString(who));
+		who = Weighers.assign(new int[] {8000, 9100});
+		check(who[1] == 1, "11 kg apart: another person");
+
+		System.out.println(failed == 0 ? "all passed" : failed + " failed");
 		System.exit(failed == 0 ? 0 : 1);
 	}
 }

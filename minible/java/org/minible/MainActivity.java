@@ -6,6 +6,7 @@
 package org.minible;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -53,10 +54,18 @@ import org.miniapps.ui.Ui;
  */
 public final class MainActivity extends Activity implements Feed.Listener {
 	private static final long REFRESH_MS = 1000;
-	private static final long HISTORY_MS = 60000;
+	/** The whole log is a week of sessions (30,000 and more): fetched and analyzed every few minutes, not every one. */
+	private static final long HISTORY_MS = 5 * 60000;
+	/** All of the log, for the statistics (households need nights, habits days, the chance check two days). */
+	private static final long LOG_S = 7 * 24 * 3600;
 	private static final long STALE_S = 15;
 	private static final long FORGET_S = 60;
 	private static final long DAY_S = 24 * 3600;
+	private static final String PREFS = "minible";
+	/** MiBeacon device keys, one per line (32 hex digits each). */
+	private static final String PREF_KEYS = "bindkeys";
+	/** Xiaomi S200 login tokens, one per line (24 hex digits each). */
+	private static final String PREF_TOKENS = "tokens";
 	/** Runs of advertisements shown on a details page, newest first: rotating devices have hundreds. */
 	private static final int DETAIL_RUNS = 40;
 	private static final int RECENT = 20;
@@ -68,7 +77,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	private enum Screen {
 		RADAR("Nah", "Near"), TIMELINE("Verlauf", "History"), HOUSEHOLDS("Haushalte", "Households"),
 		VALUES("Werte", "Values"), LIST("Liste", "List"),
-		DETAILS(null, null);
+		DETAILS(null, null), SERIES(null, null);
 
 		final String german;
 		final String english;
@@ -143,7 +152,12 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	private final Runnable asker = new Runnable() {
 		@Override
 		public void run() {
-			feed.ask(now() - DAY_S);
+			// Before every fetch: the helper may have restarted since; it writes the keys only when they changed.
+			feed.sendKeys(secrets(PREF_KEYS), secrets(PREF_TOKENS));
+			// All of them: the weight history goes back further than the log. Before the log: the helper answers
+			// in turn, and the week of sessions takes it half a minute.
+			feed.askWeighIns(0);
+			feed.ask(now() - LOG_S);
 			handler.postDelayed(this, HISTORY_MS);
 		}
 	};
@@ -166,8 +180,20 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	/** From the analysis: per device what it says about households, habits, appliances, anomalies. */
 	private Map<String, List<String>> notesOf = new HashMap<>();
 	private CharSequence overview = "";
+	/** An analysis is running; the latest log that came meanwhile waits for it. */
+	private boolean analyzing;
+	private JSONArray waiting;
 	private Coverage lastCoverage;
 	private JSONArray coverageJson;
+	/** The scale's stored weigh-ins: [time, member, user type, weight in 0.01 kg, flag], oldest first. */
+	private JSONArray weighIns;
+	private JSONArray scaleBattery;
+	/** What a scale tile stands for: the weigh-ins and the scale's battery, not a device's advertisements. */
+	private static final Object SCALE = new Object();
+	private SeriesView series;
+	private TilesView.Tile seriesTile;
+	private JSONArray seriesPayloads;
+	/** The latest live reading of the scale, and when it came. */
 	private TextView households;
 	private final java.util.concurrent.ExecutorService analysis =
 			java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -261,6 +287,19 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		scroll.addView(timeline);
 		historyScreen.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 		tiles = new TilesView(this);
+		tiles.setOnPick(new Consumer<TilesView.Tile>() {
+			@Override
+			public void accept(TilesView.Tile t) {
+				openSeries(t);
+			}
+		});
+		series = new SeriesView(this);
+		series.setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				show(before);
+			}
+		});
 		ListView list = new ListView(this);
 		list.setDivider(null);
 		adapter = new Adapter();
@@ -295,6 +334,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		screens.put(Screen.HOUSEHOLDS, householdsScroll);
 		screens.put(Screen.LIST, list);
 		screens.put(Screen.DETAILS, detailsScroll);
+		screens.put(Screen.SERIES, series);
 		for (View v : screens.values()) {
 			content.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 					ViewGroup.LayoutParams.MATCH_PARENT));
@@ -303,6 +343,65 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		setContentView(root);
 		feed = new Feed(this);
 		show(Screen.RADAR);
+		takeKey(getIntent());
+	}
+
+	@Override
+	protected void onNewIntent(Intent intent) {
+		super.onNewIntent(intent);
+		takeKey(intent);
+	}
+
+	/**
+	 * Device secrets from the intent that started minible, into its settings: on an Echo they are set with adb, not
+	 * typed on the touchscreen. A MiBeacon key (32 hex digits) decrypts a device's broadcasts, an S200 token (24
+	 * hex digits) lets the helper log in to the scale to read its stored weigh-ins:
+	 * am start -n org.minible/.MainActivity --es bindkey 0123456789abcdef0123456789abcdef --es token 0123...
+	 * (an empty value removes all of that kind). They never go into the source or the repository; the helper gets
+	 * them over its socket.
+	 */
+	private void takeKey(Intent intent) {
+		if (intent == null) {
+			return;
+		}
+		boolean changed = takeSecret(intent, "bindkey", PREF_KEYS, "[0-9a-f]{32}")
+				| takeSecret(intent, "token", PREF_TOKENS, "[0-9a-f]{24}");
+		if (changed) {
+			feed.sendKeys(secrets(PREF_KEYS), secrets(PREF_TOKENS));
+			status = String.format(Locale.ROOT, Ui.word("%d Schlüssel, %d Token gesetzt", "%d keys, %d tokens set"),
+					secrets(PREF_KEYS).size(), secrets(PREF_TOKENS).size());
+		}
+	}
+
+	private boolean takeSecret(Intent intent, String extra, String pref, String pattern) {
+		if (!intent.hasExtra(extra)) {
+			return false;
+		}
+		String value = intent.getStringExtra(extra).trim().toLowerCase(Locale.ROOT);
+		// Consumed: a later recreation of the activity must not add it again.
+		intent.removeExtra(extra);
+		List<String> values = secrets(pref);
+		if (value.isEmpty()) {
+			values.clear();
+		} else if (!value.matches(pattern)) {
+			status = extra + Ui.word(": falsches Format", ": wrong format");
+			return false;
+		} else if (!values.contains(value)) {
+			values.add(value);
+		}
+		getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(pref, String.join("\n", values)).apply();
+		return true;
+	}
+
+	private List<String> secrets(String pref) {
+		String stored = getSharedPreferences(PREFS, MODE_PRIVATE).getString(pref, "");
+		List<String> keys = new ArrayList<>();
+		for (String k : stored.split("\n")) {
+			if (!k.isEmpty()) {
+				keys.add(k);
+			}
+		}
+		return keys;
 	}
 
 	@Override
@@ -334,7 +433,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	@SuppressWarnings("deprecation")
 	@Override
 	public void onBackPressed() {
-		if (screen == Screen.DETAILS) {
+		if (screen == Screen.DETAILS || screen == Screen.SERIES) {
 			show(before);
 		} else {
 			super.onBackPressed();
@@ -401,6 +500,12 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	@Override
 	public void sessions(final JSONArray sessions) {
 		final JSONArray coverage = coverageJson;
+		// One analysis at a time, on the latest log: queued ones would only fall further behind.
+		if (analyzing) {
+			waiting = sessions;
+			return;
+		}
+		analyzing = true;
 		analysis.execute(new Runnable() {
 			@Override
 			public void run() {
@@ -426,6 +531,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 						@Override
 						public void run() {
 							status = "log: " + e.getMessage();
+							analysisDone();
 						}
 					});
 					return;
@@ -438,8 +544,13 @@ public final class MainActivity extends Activity implements Feed.Listener {
 						refresh();
 					}
 				});
-				// Queued behind this run on the same thread: the analysis of what was just parsed.
 				analyze(parsed, coverage);
+				handler.post(new Runnable() {
+					@Override
+					public void run() {
+						analysisDone();
+					}
+				});
 			}
 		});
 	}
@@ -449,43 +560,77 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		coverageJson = coverage;
 	}
 
+	@Override
+	public void scale(int weight, boolean stable, boolean last) {
+		String scaleNow = String.format(Locale.ROOT, "%.2f kg", weight / 100.0)
+				+ (last ? Ui.word(", fertig", ", final") : stable ? Ui.word(", stabil", ", stable") : "");
+		status = Ui.word("Waage: ", "scale: ") + scaleNow;
+		if (last) {
+			// Shown with the announcement: the session stores it a few seconds later, and then the helper sends
+			// all weigh-ins, which replace this one.
+			JSONArray fresh = new JSONArray().put(now()).put(0).put(0).put(weight).put(-1);
+			if (weighIns == null) {
+				weighIns = new JSONArray();
+			}
+			weighIns.put(fresh);
+			if (screen == Screen.SERIES) {
+				showSeries();
+			}
+		}
+		refresh();
+	}
+
+	@Override
+	public void weighIns(JSONArray w) {
+		weighIns = w;
+		if (screen == Screen.SERIES) {
+			showSeries();
+		}
+		refresh();
+	}
+
 	/**
 	 * Everything statistical, over the log, off the main thread (hundreds of tracks make tens of thousands of pairs):
 	 * which minutes the log listened in, fixed devices, the people estimate, groups of devices that come and go
 	 * together, households, appliances that switch with a group, habits and what to expect next, and what is unusual
 	 * now. See THEORY.md.
 	 */
-	private void analyze(final List<Device> snapshot, final JSONArray coverageJson) {
+	private void analyze(List<Device> snapshot, JSONArray coverageJson) {
+		// Runs on the analysis thread, right after the parsing.
 		if (coverageJson == null) {
 			return;
 		}
-		final long now = now();
-		analysis.execute(new Runnable() {
+		final Analysis a = new Analysis();
+		try {
+			a.run(snapshot, coverageJson, now());
+		} catch (JSONException e) {
+			return;
+		}
+		handler.post(new Runnable() {
 			@Override
 			public void run() {
-				final Analysis a = new Analysis();
-				try {
-					a.run(snapshot, coverageJson, now);
-				} catch (JSONException e) {
-					return;
-				}
-				handler.post(new Runnable() {
-					@Override
-					public void run() {
-						historyJoined = a.all;
-						trackOf = a.tracks;
-						fixedIds = a.fixed;
-						peopleNow = a.people;
-						groupOf = a.groups;
-						partnersOf = a.partners;
-						notesOf = a.notes;
-						overview = a.overview;
-						lastCoverage = a.cov;
-						refresh();
-					}
-				});
+				historyJoined = a.all;
+				trackOf = a.tracks;
+				fixedIds = a.fixed;
+				peopleNow = a.people;
+				groupOf = a.groups;
+				partnersOf = a.partners;
+				notesOf = a.notes;
+				overview = a.overview;
+				lastCoverage = a.cov;
+				refresh();
 			}
 		});
+	}
+
+	/** On the main thread, after an analysis: the next one, on the latest log that came meanwhile, if any. */
+	private void analysisDone() {
+		analyzing = false;
+		JSONArray next = waiting;
+		waiting = null;
+		if (next != null) {
+			sessions(next);
+		}
 	}
 
 	/** One run of the statistics; see analyze(). */
@@ -867,9 +1012,117 @@ public final class MainActivity extends Activity implements Feed.Listener {
 
 	@Override
 	public void payloads(JSONArray payloads) {
+		if (screen == Screen.SERIES) {
+			seriesPayloads = payloads;
+			showSeries();
+			return;
+		}
 		pickedPayloads = payloads;
 		if (screen == Screen.DETAILS) {
 			showDetails();
+		}
+	}
+
+	@Override
+	public void scaleBattery(JSONArray states) {
+		scaleBattery = states;
+		if (screen == Screen.SERIES) {
+			showSeries();
+		}
+	}
+
+	/** A tile's values over time: a device's from its advertisements in the log, the scale's from its weigh-ins. */
+	private void openSeries(TilesView.Tile t) {
+		before = screen;
+		seriesTile = t;
+		seriesPayloads = null;
+		if (t.tag == SCALE) {
+			feed.askWeighIns(0);
+			feed.askScaleBattery(0);
+		} else {
+			@SuppressWarnings("unchecked")
+			List<String> keys = (List<String>) t.tag;
+			feed.askPayloads(keys);
+		}
+		showSeries();
+		show(Screen.SERIES);
+	}
+
+	private void showSeries() {
+		TilesView.Tile t = seriesTile;
+		List<SeriesView.Series> list = new ArrayList<>();
+		try {
+			if (t.tag == SCALE) {
+				// One curve per person, told apart by weight (Weighers); empty weigh-ins left out.
+				int n = weighIns == null ? 0 : weighIns.length();
+				int[] weights = new int[n];
+				for (int i = 0; i < n; i++) {
+					weights[i] = weighIns.getJSONArray(i).getInt(3);
+				}
+				int[] person = Weighers.assign(weights);
+				List<SeriesView.Series> people = new ArrayList<>();
+				for (int i = 0; i < n; i++) {
+					if (person[i] < 0) {
+						continue;
+					}
+					while (people.size() <= person[i]) {
+						int k = people.size();
+						people.add(new SeriesView.Series("Person " + (k + 1), "kg", 2,
+								PERSON_COLORS[k % PERSON_COLORS.length], null));
+					}
+					people.get(person[i]).add(weighIns.getJSONArray(i).getLong(0), weights[i] / 100.0);
+				}
+				if (people.isEmpty()) {
+					people.add(new SeriesView.Series(Ui.word("Gewicht", "Weight"), "kg", 2, Category.SENSOR.color, null));
+				}
+				list.addAll(people);
+				SeriesView.Series battery = new SeriesView.Series(Ui.word("Batterie", "Battery"), "", 0, Ui.TEXT,
+						new String[] {Ui.word("gut", "ok"), Ui.word("schwach", "low"), Ui.word("sehr schwach", "very low")});
+				for (int i = 0; scaleBattery != null && i < scaleBattery.length(); i++) {
+					JSONArray b = scaleBattery.getJSONArray(i);
+					battery.add(b.getLong(0), b.getInt(1));
+				}
+				list.add(battery);
+			} else if (seriesPayloads != null) {
+				// Each run of one advertisement held its values from its first to its last time.
+				Map<String, SeriesView.Series> byName = new java.util.LinkedHashMap<>();
+				for (int i = 0; i < seriesPayloads.length(); i++) {
+					JSONArray p = seriesPayloads.getJSONArray(i);
+					for (Decoder.Reading r : Decoder.decode(p.getString(1)).readings) {
+						String name = r.name + (r.unit.isEmpty() ? "" : " (" + r.unit + ")");
+						SeriesView.Series s = byName.get(name);
+						if (s == null) {
+							s = new SeriesView.Series(r.name, r.unit, decimals(r.unit), t.color, null);
+							byName.put(name, s);
+						}
+						s.add(p.getLong(2), r.value);
+						if (p.getLong(3) != p.getLong(2)) {
+							s.add(p.getLong(3), r.value);
+						}
+					}
+				}
+				list.addAll(byName.values());
+			}
+		} catch (JSONException e) {
+			status = e.getMessage();
+		}
+		String empty = t.tag != SCALE && seriesPayloads == null ? Ui.word("wird geladen …", "loading …")
+				: Ui.word("Keine Werte im Protokoll", "No values in the log");
+		series.setSeries(t.label, list, empty, now());
+	}
+
+	private static final int[] PERSON_COLORS = {Category.SENSOR.color, Category.HOME.color, Category.PEOPLE.color,
+		Category.WEARABLE.color, Category.BEACON.color};
+
+	private static int decimals(String unit) {
+		switch (unit) {
+		case "kg":
+			return 2;
+		case "mV":
+		case "dBm":
+			return 0;
+		default:
+			return 1;
 		}
 	}
 
@@ -1045,6 +1298,8 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		// The latest values per device: from the log, then what is heard live.
 		Map<String, TilesView.Tile> byId = new HashMap<>();
 		Map<String, Long> times = new HashMap<>();
+		// Every address a sensor had, for its time series.
+		Map<String, List<String>> keysById = new HashMap<>();
 		List<Device> all = new ArrayList<>(history);
 		all.addAll(devices.values());
 		for (Device d : all) {
@@ -1052,16 +1307,51 @@ public final class MainActivity extends Activity implements Feed.Listener {
 				continue;
 			}
 			String id = d.decoded.identity != null ? d.decoded.identity : d.key;
+			List<String> keys = keysById.get(id);
+			if (keys == null) {
+				keys = new ArrayList<>();
+				keysById.put(id, keys);
+			}
+			if (!keys.contains(d.key)) {
+				keys.add(d.key);
+			}
 			Long t = times.get(id);
 			if (t != null && t > d.seen) {
 				continue;
 			}
 			times.put(id, d.seen);
 			String when = now - d.seen < 2 * STALE_S ? Ui.word("jetzt", "now") : clock.format(new Date(d.seen * 1000));
+			// The scale's broadcasts: its series is the weigh-ins, more complete than the broadcasts heard.
 			byId.put(id, new TilesView.Tile(label(d), d.decoded.category.color,
-					String.join(" · ", d.decoded.values), when));
+					String.join(" · ", d.decoded.values), when, "Scale".equals(d.decoded.kind) ? SCALE : keys));
 		}
 		List<TilesView.Tile> list = new ArrayList<>(byId.values());
+		if (weighIns != null && weighIns.length() > 0) {
+			try {
+				// The newest weigh-in the scale stored (read over a connection), and how many this week; empty ones
+				// (0.00 kg) do not count.
+				JSONArray w = null;
+				int week = 0;
+				for (int i = 0; i < weighIns.length(); i++) {
+					JSONArray e = weighIns.getJSONArray(i);
+					if (e.getInt(3) <= 0) {
+						continue;
+					}
+					w = e;
+					if (e.getLong(0) >= now - 7 * DAY_S) {
+						week++;
+					}
+				}
+				if (w != null) {
+					String when = new SimpleDateFormat("dd.MM. HH:mm", Locale.ROOT).format(new Date(w.getLong(0) * 1000));
+					list.add(new TilesView.Tile(Ui.word("Waage", "Scale") + " · " + week
+							+ Ui.word(" diese Woche", " this week"), Category.SENSOR.color,
+							String.format(Locale.ROOT, "%.2f kg", w.getInt(3) / 100.0), when, SCALE));
+				}
+			} catch (JSONException e) {
+				status = "scale: " + e.getMessage();
+			}
+		}
 		Collections.sort(list, new Comparator<TilesView.Tile>() {
 			@Override
 			public int compare(TilesView.Tile a, TilesView.Tile b) {

@@ -37,6 +37,7 @@ public enum Category {
 		case "RuuviTag":
 		case "Govee thermometer":
 		case "Xiaomi MiBeacon":
+		case "Scale":
 			return SENSOR;
 		case "iBeacon":
 		case "Eddystone":

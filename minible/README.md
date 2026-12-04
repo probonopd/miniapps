@@ -56,7 +56,7 @@ questions like "which devices were here when":
 - `status(time, status)`: when the radio was off or the scan failed, so that "not seen" can be told from "not
   listening"
 
-It is written once a minute. On the Echo the scan is passive (`hardware/echo-show-5-gen2/scripts/passive-ble.sh`): it
+It is written every 15 minutes (sparing the flash; the app still sees everything up to now). On the Echo the scan is passive (`hardware/echo-show-5-gen2/scripts/passive-ble.sh`): it
 only listens and sends nothing; the names some devices give only on request are missing then. In the background the scan runs at the balanced duty cycle, at full speed while minible
 is on the screen.
 

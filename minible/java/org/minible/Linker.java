@@ -113,11 +113,20 @@ public final class Linker {
 		});
 		List<Track> tracks = new ArrayList<>();
 		Map<String, Track> byKey = new HashMap<>();
+		// Only a track heard within TOKEN_GAP_S (the longest gap any rule allows) can be continued; as sightings
+		// come in order of their start, a track that fell out of that window never comes back into it (its own
+		// address rejoins it through byKey). Keeps linking a week of sessions linear instead of quadratic.
+		List<Track> recent = new ArrayList<>();
 		for (Sighting s : sorted) {
+			for (java.util.Iterator<Track> i = recent.iterator(); i.hasNext();) {
+				if (s.first - i.next().latest().last > TOKEN_GAP_S) {
+					i.remove();
+				}
+			}
 			Track best = byKey.get(s.key);
 			long bestGap = best != null ? -1 : Long.MAX_VALUE;
 			if (best == null && s.token != null) {
-				for (Track t : tracks) {
+				for (Track t : recent) {
 					long gap = s.first - t.latest().last;
 					if (s.token.equals(t.latest().token) && gap >= 0 && gap <= TOKEN_GAP_S && gap < bestGap) {
 						best = t;
@@ -125,7 +134,7 @@ public final class Linker {
 					}
 				}
 			}
-			for (Track t : best != null ? new ArrayList<Track>() : tracks) {
+			for (Track t : best != null ? new ArrayList<Track>() : recent) {
 				Sighting end = t.latest();
 				long gap = s.first - end.last;
 				if (gap < 0 || gap > GAP_S || gap >= bestGap) {
@@ -153,6 +162,9 @@ public final class Linker {
 			best.sightings.add(s);
 			s.track = best;
 			byKey.put(s.key, best);
+			if (!recent.contains(best)) {
+				recent.add(best);
+			}
 		}
 		return tracks;
 	}

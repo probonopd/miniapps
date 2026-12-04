@@ -39,6 +39,15 @@ final class Feed {
 
 		/** Devices heard per minute, as asked for with ask(): which minutes the log listened in. */
 		void coverage(JSONArray coverage);
+
+		/** The scale's stored weigh-ins, as asked for with askWeighIns(). */
+		void weighIns(JSONArray weighIns);
+
+		/** The scale's battery states, [[time, state], ...], as asked for with askScaleBattery(). */
+		void scaleBattery(JSONArray states);
+
+		/** A reading while someone stands on the scale: weight in 0.01 kg, stable, the final one. */
+		void scale(int weight, boolean stable, boolean last);
 	}
 
 	private static final long RETRY_MS = 3000;
@@ -101,10 +110,40 @@ final class Feed {
 		}
 	}
 
+	/** Asks the helper for the scale's stored weigh-ins since then; the answer comes to weighIns(). */
+	void askWeighIns(long since) {
+		try {
+			send(new JSONObject().put("q", "weighins").put("since", since));
+		} catch (JSONException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Asks the helper for the scale's battery states since then; the answer comes to scaleBattery(). */
+	void askScaleBattery(long since) {
+		try {
+			send(new JSONObject().put("q", "scalebattery").put("since", since));
+		} catch (JSONException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
 	/** Asks the helper for every distinct advertisement of these keys; the answer comes to payloads(). */
 	void askPayloads(List<String> keys) {
 		try {
 			send(new JSONObject().put("q", "payloads").put("keys", new JSONArray(keys)));
+		} catch (JSONException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Hands the MiBeacon keys and the S200 tokens from the settings to the helper, which decrypts and logs in with
+	 * them (no answer).
+	 */
+	void sendKeys(List<String> keys, List<String> tokens) {
+		try {
+			send(new JSONObject().put("q", "keys").put("keys", new JSONArray(keys)).put("tokens", new JSONArray(tokens)));
 		} catch (JSONException e) {
 			throw new IllegalStateException(e);
 		}
@@ -156,6 +195,39 @@ final class Feed {
 	private void handle(JSONObject o) throws JSONException {
 		if (o.has("s")) {
 			post(o.getString("s"));
+			return;
+		}
+		if (o.has("scale")) {
+			JSONObject r = o.getJSONObject("scale");
+			final int w = r.getInt("w");
+			final boolean stable = r.getBoolean("s");
+			final boolean last = r.getBoolean("f");
+			main.post(new Runnable() {
+				@Override
+				public void run() {
+					listener.scale(w, stable, last);
+				}
+			});
+			return;
+		}
+		if (o.has("weighins")) {
+			final JSONArray w = o.getJSONArray("weighins");
+			main.post(new Runnable() {
+				@Override
+				public void run() {
+					listener.weighIns(w);
+				}
+			});
+			return;
+		}
+		if (o.has("scalebattery")) {
+			final JSONArray b = o.getJSONArray("scalebattery");
+			main.post(new Runnable() {
+				@Override
+				public void run() {
+					listener.scaleBattery(b);
+				}
+			});
 			return;
 		}
 		if (o.has("coverage")) {

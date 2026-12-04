@@ -43,6 +43,8 @@ public final class Decoder {
 		public String model;
 		/** Measured values (temperature, humidity, battery, ...) as text, for sensors. */
 		public final List<String> values = new ArrayList<>();
+		/** The same values as numbers, for their time series. */
+		public final List<Reading> readings = new ArrayList<>();
 		public final List<String> lines = new ArrayList<>();
 	}
 
@@ -331,12 +333,15 @@ public final class Decoder {
 	private static void environmental(Result r, Bytes p) {
 		if (p.length() == 13) {
 			r.kind = "Thermometer (ATC)";
-			sensor(r, "ATC", num(p.s16be(6), 0.1, 1) + " °C, " + num(p.u8(8), 1, 0) + " %, battery "
-					+ num(p.u8(9), 1, 0) + " % (" + num(p.u16be(10), 1, 0) + " mV), count " + num(p.u8(12), 1, 0));
+			sensor(r, "ATC", reading(r, TEMPERATURE, p.s16be(6), 0.1, 1, "°C") + ", "
+					+ reading(r, HUMIDITY, p.u8(8), 1, 0, "%") + ", battery " + reading(r, BATTERY, p.u8(9), 1, 0, "%")
+					+ " (" + reading(r, VOLTAGE, p.u16be(10), 1, 0, "mV") + "), count " + num(p.u8(12), 1, 0));
 		} else if (p.length() == 15) {
 			r.kind = "Thermometer (pvvx)";
-			sensor(r, "pvvx", num(p.s16le(6), 0.01, 2) + " °C, " + num(p.u16le(8), 0.01, 2) + " %, battery "
-					+ num(p.u8(12), 1, 0) + " % (" + num(p.u16le(10), 1, 0) + " mV), count " + num(p.u8(13), 1, 0));
+			sensor(r, "pvvx", reading(r, TEMPERATURE, p.s16le(6), 0.01, 2, "°C") + ", "
+					+ reading(r, HUMIDITY, p.u16le(8), 0.01, 2, "%") + ", battery "
+					+ reading(r, BATTERY, p.u8(12), 1, 0, "%") + " (" + reading(r, VOLTAGE, p.u16le(10), 1, 0, "mV")
+					+ "), count " + num(p.u8(13), 1, 0));
 		} else {
 			r.lines.add("service data 0x181A Environmental Sensing: " + p.hex());
 		}
@@ -352,7 +357,60 @@ public final class Decoder {
 		r.lines.add(String.format(Locale.ROOT, "MiBeacon v%d: product 0x%04X, frame %s, %s", (control >> 12) & 0xF,
 				p.u16le(2) == null ? -1 : p.u16le(2), num(p.u8(4), 1, 0),
 				(control & 0x08) != 0 ? "encrypted" : "not encrypted"));
-		r.lines.add("MiBeacon data: " + p.slice(5, p.length()).hex());
+		r.identity = String.format(Locale.ROOT, "Xiaomi product 0x%04X", p.u16le(2) == null ? -1 : p.u16le(2));
+		if ((control & 0x08) != 0) {
+			r.lines.add("MiBeacon data: " + p.slice(5, p.length()).hex());
+			return;
+		}
+		// Not (or no longer: the helper decrypts with a device's key) encrypted: header, then objects.
+		int i = 5;
+		if ((control & 0x10) != 0) {
+			i += 6;
+		}
+		if ((control & 0x20) != 0) {
+			Integer capability = p.u8(i);
+			i += capability != null && (capability & 0x20) != 0 ? 3 : 1;
+		}
+		if ((control & 0x40) == 0) {
+			r.lines.add("MiBeacon: no data (unpaired or announcing itself)");
+			return;
+		}
+		while (i + 3 <= p.length()) {
+			Integer id = p.u16le(i);
+			Integer len = p.u8(i + 2);
+			if (id == null || len == null || i + 3 + len > p.length()) {
+				r.lines.add("MiBeacon rest: " + p.slice(i, p.length()).hex());
+				return;
+			}
+			miObject(r, id, p.slice(i + 3, i + 3 + len));
+			i += 3 + len;
+		}
+	}
+
+	/** One MiBeacon object: the common ones decoded (after the open xiaomi-ble project), the others as bytes. */
+	private static void miObject(Result r, int id, Bytes v) {
+		switch (id) {
+		case 0x1004:
+			sensor(r, "MiBeacon", reading(r, TEMPERATURE, v.s16le(0), 0.1, 1, "°C"));
+			break;
+		case 0x1006:
+			sensor(r, "MiBeacon", reading(r, HUMIDITY, v.u16le(0), 0.1, 1, "%"));
+			break;
+		case 0x100A:
+			sensor(r, "MiBeacon", "battery " + reading(r, BATTERY, v.u8(0), 1, 0, "%"));
+			break;
+		case 0x100D:
+			sensor(r, "MiBeacon", reading(r, TEMPERATURE, v.s16le(0), 0.1, 1, "°C") + ", "
+					+ reading(r, HUMIDITY, v.u16le(2), 0.1, 1, "%"));
+			break;
+		case 0x4E16:
+			// Xiaomi scale S200 (MJTZC02YM), after ESPHome's xiaomi_body_scale: profile, weight in 0.01 kg.
+			r.kind = "Scale";
+			sensor(r, "Scale", reading(r, WEIGHT, v.u32le(1), 0.01, 2, "kg") + ", profile " + num(v.u8(0), 1, 0));
+			break;
+		default:
+			r.lines.add(String.format(Locale.ROOT, "MiBeacon object 0x%04X: %s", id, v.hex()));
+		}
 	}
 
 	private static void manufacturer(Result r, Bytes d) {
@@ -532,8 +590,9 @@ public final class Decoder {
 		r.kind = "RuuviTag";
 		if (format != null && format == 5 && p.length() >= 18) {
 			Integer power = p.u16be(13);
-			sensor(r, "Ruuvi", num(p.s16be(1), 0.005, 2) + " °C, " + num(p.u16be(3), 0.0025, 2) + " %, "
-					+ num(p.u16be(5) == null ? null : p.u16be(5) + 50000, 0.01, 2) + " hPa");
+			sensor(r, "Ruuvi", reading(r, TEMPERATURE, p.s16be(1), 0.005, 2, "°C") + ", "
+					+ reading(r, HUMIDITY, p.u16be(3), 0.0025, 2, "%") + ", "
+					+ reading(r, PRESSURE, p.u16be(5) == null ? null : p.u16be(5) + 50000, 0.01, 2, "hPa"));
 			r.lines.add("Ruuvi: acceleration " + num(p.s16be(7), 1, 0) + "/" + num(p.s16be(9), 1, 0) + "/"
 					+ num(p.s16be(11), 1, 0) + " mG, battery " + num(power == null ? null : (power >> 5) + 1600, 1, 0)
 					+ " mV, tx " + num(power == null ? null : (power & 0x1F) * 2 - 40, 1, 0) + " dBm, moves "
@@ -541,11 +600,11 @@ public final class Decoder {
 		} else if (format != null && format == 3 && p.length() >= 14) {
 			Integer whole = p.u8(2);
 			Integer frac = p.u8(3);
-			String t = whole == null || frac == null ? "?"
-					: num(((whole & 0x80) != 0 ? -1 : 1) * ((whole & 0x7F) + frac / 100.0), 1, 2);
-			sensor(r, "Ruuvi", t + " °C, " + num(p.u8(1), 0.5, 1) + " %, "
-					+ num(p.u16be(4) == null ? null : p.u16be(4) + 50000, 0.01, 2) + " hPa, battery "
-					+ num(p.u16be(12), 1, 0) + " mV");
+			Double t = whole == null || frac == null ? null
+					: ((whole & 0x80) != 0 ? -1 : 1) * ((whole & 0x7F) + frac / 100.0);
+			sensor(r, "Ruuvi", reading(r, TEMPERATURE, t, 1, 2, "°C") + ", " + reading(r, HUMIDITY, p.u8(1), 0.5, 1, "%")
+					+ ", " + reading(r, PRESSURE, p.u16be(4) == null ? null : p.u16be(4) + 50000, 0.01, 2, "hPa")
+					+ ", battery " + reading(r, VOLTAGE, p.u16be(12), 1, 0, "mV"));
 		} else {
 			r.lines.add("manufacturer 0x0499 Ruuvi: " + p.hex());
 		}
@@ -563,20 +622,48 @@ public final class Decoder {
 				int v = (b1 << 16) | (b2 << 8) | b3;
 				boolean negative = (v & 0x800000) != 0;
 				v &= 0x7FFFFF;
-				values = num((negative ? -1 : 1) * (v / 1000) / 10.0, 1, 1) + " °C, " + num(v % 1000 / 10.0, 1, 1)
-						+ " %";
+				values = reading(r, TEMPERATURE, (negative ? -1 : 1) * (v / 1000) / 10.0, 1, 1, "°C") + ", "
+						+ reading(r, HUMIDITY, v % 1000 / 10.0, 1, 1, "%");
 			}
 			r.kind = "Govee thermometer";
-			sensor(r, "Govee", values + ", battery " + num(p.u8(4), 1, 0) + " %");
+			sensor(r, "Govee", values + ", battery " + reading(r, BATTERY, p.u8(4), 1, 0, "%"));
 			return true;
 		}
 		if (n.startsWith("Govee_H5074") && p.length() >= 6) {
 			r.kind = "Govee thermometer";
-			sensor(r, "Govee", num(p.s16le(1), 0.01, 2) + " °C, " + num(p.u16le(3), 0.01, 2) + " %, battery "
-					+ num(p.u8(5), 1, 0) + " %");
+			sensor(r, "Govee", reading(r, TEMPERATURE, p.s16le(1), 0.01, 2, "°C") + ", "
+					+ reading(r, HUMIDITY, p.u16le(3), 0.01, 2, "%") + ", battery " + reading(r, BATTERY, p.u8(5), 1, 0, "%"));
 			return true;
 		}
 		return false;
+	}
+
+	static final String TEMPERATURE = "temperature";
+	static final String HUMIDITY = "humidity";
+	static final String BATTERY = "battery";
+	static final String VOLTAGE = "battery voltage";
+	static final String PRESSURE = "pressure";
+	static final String WEIGHT = "weight";
+
+	/** A measured value as a number: what it is, its unit, its value. */
+	public static final class Reading {
+		public final String name;
+		public final String unit;
+		public final double value;
+
+		Reading(String name, String unit, double value) {
+			this.name = name;
+			this.unit = unit;
+			this.value = value;
+		}
+	}
+
+	/** A value as text for the list and the tiles, kept as a number too when it is known. */
+	static String reading(Result r, String name, Number raw, double factor, int decimals, String unit) {
+		if (raw != null) {
+			r.readings.add(new Reading(name, unit, raw.doubleValue() * factor));
+		}
+		return num(raw, factor, decimals) + (unit.isEmpty() ? "" : " " + unit);
 	}
 
 	/** A measured value: a line of the list and a value of the tiles. */
@@ -699,7 +786,11 @@ public final class Decoder {
 			return toInt(get(i, 2, false, true));
 		}
 
-		Long u32be(int i) {
+		Long u32le(int i) {
+			return get(i, 4, true, false);
+		}
+
+				Long u32be(int i) {
 			return get(i, 4, false, false);
 		}
 

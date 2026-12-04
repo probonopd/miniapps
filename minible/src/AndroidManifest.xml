@@ -25,5 +25,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Says the scale's final weight; started only by the root helper (as root), so not exported. -->
+        <service android:name=".SpeakService" android:exported="false" />
     </application>
 </manifest>

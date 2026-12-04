@@ -71,9 +71,12 @@ public final class Routine {
 		for (boolean arrives : new boolean[] {true, false}) {
 			for (boolean weekend : new boolean[] {false, true}) {
 				int ofDays = 0;
+				Set<Integer> listened = new HashSet<>();
 				for (long d : listenedDays) {
-					if (weekend(local(d, zone)) == weekend) {
+					Calendar c = local(d, zone);
+					if (weekend(c) == weekend) {
 						ofDays++;
+						listened.add(c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR));
 					}
 				}
 				// minute of day and day number of each event of this kind.
@@ -83,7 +86,8 @@ public final class Routine {
 						continue;
 					}
 					Calendar c = local(Math.abs(x), zone);
-					if (weekend(c) != weekend) {
+					// Only days the log listened in for most of the day: a habit's "of days" counts only those.
+					if (weekend(c) != weekend || !listened.contains(c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR))) {
 						continue;
 					}
 					e.add(new int[] {c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE),

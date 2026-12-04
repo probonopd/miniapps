@@ -118,7 +118,7 @@ final class BtHome {
 				text = v == null ? "?" : v != 0 ? "on" : "off";
 			} else {
 				int decimals = f.factor >= 1 ? 0 : (int) Math.round(-Math.log10(f.factor));
-				text = Decoder.num(v, f.factor, decimals) + (f.unit.isEmpty() ? "" : " " + f.unit);
+				text = Decoder.reading(r, f.name, v, f.factor, decimals, f.unit);
 			}
 			values.add(f.name + " " + text);
 			i += 1 + f.size;
