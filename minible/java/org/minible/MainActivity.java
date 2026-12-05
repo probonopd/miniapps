@@ -105,7 +105,8 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		int endRssi;
 		int typicalRssi;
 		/** The last readings, for the range a live device's signal moves in. */
-		final int[] recent = new int[RECENT];
+		// Only for devices heard live: the log's tens of thousands of sessions do not need it.
+		int[] recent;
 		int recentCount;
 
 		Device(String key, String address, int addressType) {
@@ -157,7 +158,9 @@ public final class MainActivity extends Activity implements Feed.Listener {
 			// All of them: the weight history goes back further than the log. Before the log: the helper answers
 			// in turn, and the week of sessions takes it half a minute.
 			feed.askWeighIns(0);
-			feed.ask(now() - LOG_S);
+			if (!analyzing) {
+				feed.ask(now() - LOG_S);
+			}
 			handler.postDelayed(this, HISTORY_MS);
 		}
 	};
@@ -180,9 +183,11 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	/** From the analysis: per device what it says about households, habits, appliances, anomalies. */
 	private Map<String, List<String>> notesOf = new HashMap<>();
 	private CharSequence overview = "";
-	/** An analysis is running; the latest log that came meanwhile waits for it. */
+	/**
+	 * An analysis is running. No new log is asked for meanwhile: a week of it does not fit into the app's memory
+	 * twice (seen: out of memory with one waiting while another was analyzed).
+	 */
 	private boolean analyzing;
-	private JSONArray waiting;
 	private Coverage lastCoverage;
 	private JSONArray coverageJson;
 	/** The scale's stored weigh-ins: [time, member, user type, weight in 0.01 kg, flag], oldest first. */
@@ -486,6 +491,9 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		// Smoothed, so that dots and order do not jump with every advertisement.
 		d.rssi = 0.8 * d.rssi + 0.2 * rssi;
 		d.rssiMax = Math.max(d.rssiMax, rssi);
+		if (d.recent == null) {
+			d.recent = new int[RECENT];
+		}
 		d.recent[d.recentCount++ % RECENT] = rssi;
 		d.count++;
 		d.seen = now;
@@ -500,19 +508,22 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	@Override
 	public void sessions(final JSONArray sessions) {
 		final JSONArray coverage = coverageJson;
-		// One analysis at a time, on the latest log: queued ones would only fall further behind.
+		// One analysis at a time; a log asked for before this one started is out of date anyway.
 		if (analyzing) {
-			waiting = sessions;
 			return;
 		}
 		analyzing = true;
+		// Let go of the log as text as soon as it is parsed: it is as big as everything parsed from it.
+		final JSONArray[] text = {sessions};
 		analysis.execute(new Runnable() {
 			@Override
 			public void run() {
 				final List<Device> parsed = new ArrayList<>();
 				try {
-					for (int i = 0; i < sessions.length(); i++) {
-						JSONArray s = sessions.getJSONArray(i);
+					JSONArray log = text[0];
+					text[0] = null;
+					for (int i = 0; i < log.length(); i++) {
+						JSONArray s = log.getJSONArray(i);
 						Device d = new Device(s.getString(0), s.getString(1), s.getInt(2));
 						d.first = s.getLong(3);
 						d.seen = s.getLong(4);
@@ -623,14 +634,9 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		});
 	}
 
-	/** On the main thread, after an analysis: the next one, on the latest log that came meanwhile, if any. */
+	/** On the main thread, after an analysis: the next log is asked for at the next round of the asker. */
 	private void analysisDone() {
 		analyzing = false;
-		JSONArray next = waiting;
-		waiting = null;
-		if (next != null) {
-			sessions(next);
-		}
 	}
 
 	/** One run of the statistics; see analyze(). */
