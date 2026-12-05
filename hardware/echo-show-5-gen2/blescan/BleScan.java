@@ -22,7 +22,6 @@ import java.io.File;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -79,7 +78,7 @@ public final class BleScan {
 	private static final String BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 
 	private final Handler main = new Handler(Looper.getMainLooper());
-	private final List<OutputStream> clients = new ArrayList<>();
+	private final List<Client> clients = new ArrayList<>();
 	private final BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
 	private final BleLog log = new BleLog(DATABASE, main);
 	/** MQTT through minitunnel: the scale's newest weigh-ins and battery (see publishScale). */
@@ -296,7 +295,7 @@ public final class BleScan {
 
 	private void add(LocalSocket s) {
 		try {
-			final OutputStream out = s.getOutputStream();
+			final Client out = new Client(s.getOutputStream());
 			clients.add(out);
 			final BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(),
 					StandardCharsets.UTF_8));
@@ -322,7 +321,7 @@ public final class BleScan {
 			t.setDaemon(true);
 			t.start();
 			if (!status.isEmpty()) {
-				write(out, statusLine(status));
+				out.offer(statusLine(status));
 			}
 		} catch (IOException e) {
 			return;
@@ -420,8 +419,8 @@ public final class BleScan {
 		}
 	}
 
-	/** Answers on the main thread, which also writes the live lines, so that they never interleave. */
-	private void answer(OutputStream out, JSONObject q) {
+	/** Answers on the main thread, which also queues the live lines, so that they never interleave. */
+	private void answer(Client out, JSONObject q) {
 		if (!clients.contains(out)) {
 			return;
 		}
@@ -460,7 +459,7 @@ public final class BleScan {
 			default:
 				return;
 			}
-			write(out, a.toString());
+			out.offer(a.toString());
 		} catch (JSONException e) {
 			throw new IllegalStateException(e);
 		}
@@ -532,27 +531,13 @@ public final class BleScan {
 	private void send(String line) {
 		boolean lost = false;
 		for (int i = clients.size() - 1; i >= 0; i--) {
-			if (!write(clients.get(i), line)) {
+			if (!clients.get(i).offer(line)) {
 				clients.remove(i);
 				lost = true;
 			}
 		}
 		if (lost) {
 			main.post(checker);
-		}
-	}
-
-	private static boolean write(OutputStream out, String line) {
-		try {
-			out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
-			return true;
-		} catch (IOException e) {
-			try {
-				out.close();
-			} catch (IOException ignored) {
-				// Gone either way.
-			}
-			return false;
 		}
 	}
 
