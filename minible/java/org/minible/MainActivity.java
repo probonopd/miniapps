@@ -16,6 +16,7 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -27,6 +28,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,6 +61,9 @@ public final class MainActivity extends Activity implements Feed.Listener {
 	/** All of the log, for the statistics (households need nights, habits days, the chance check two days). */
 	private static final long LOG_S = 7 * 24 * 3600;
 	private static final long STALE_S = 15;
+	/** The bottom edge an exit swipe starts in, and how far up it must go, as shares of the screen height. */
+	private static final float EDGE_SHARE = 0.06f;
+	private static final float SWIPE_SHARE = 0.15f;
 	private static final long FORGET_S = 60;
 	private static final long DAY_S = 24 * 3600;
 	private static final String PREFS = "minible";
@@ -346,6 +351,9 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		}
 		root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 		setContentView(root);
+		// Without SystemUI the Echo has no back or home key: the swipe up from the bottom edge is the only way out.
+		Toast.makeText(this, Ui.word("Beenden: vom unteren Rand nach oben wischen",
+				"To leave: swipe up from the bottom edge"), Toast.LENGTH_LONG).show();
 		feed = new Feed(this);
 		show(Screen.RADAR);
 		takeKey(getIntent());
@@ -432,6 +440,33 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		handler.removeCallbacks(asker);
 		feed.stop();
 		super.onPause();
+	}
+
+	/** Where an exit swipe started (raw y), or -1 when the current touch did not start at the bottom edge. */
+	private float edgeStart = -1;
+
+	/**
+	 * A swipe up that starts in the bottom EDGE_SHARE of the screen leaves minible for the home app (minitv). Touches
+	 * that start there go to no view, so that a tab or a list cannot react to the start of the swipe.
+	 */
+	@Override
+	public boolean dispatchTouchEvent(MotionEvent e) {
+		int height = getWindow().getDecorView().getHeight();
+		switch (e.getActionMasked()) {
+		case MotionEvent.ACTION_DOWN:
+			edgeStart = e.getRawY() >= height * (1 - EDGE_SHARE) ? e.getRawY() : -1;
+			break;
+		case MotionEvent.ACTION_UP:
+			if (edgeStart >= 0 && edgeStart - e.getRawY() >= height * SWIPE_SHARE) {
+				startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+						.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+				finish();
+			}
+			break;
+		default:
+			break;
+		}
+		return edgeStart >= 0 || super.dispatchTouchEvent(e);
 	}
 
 	// Back from a details page goes to the screen it was opened from, not out of the app.
