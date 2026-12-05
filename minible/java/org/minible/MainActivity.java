@@ -794,7 +794,16 @@ public final class MainActivity extends Activity implements Feed.Listener {
 			text(String.format(Locale.ROOT, Ui.word("%d Gruppen, %d Haushalte", "%d groups, %d households"),
 					units.size(), byHousehold.containsKey(-1) ? byHousehold.size() - 1 : byHousehold.size()));
 			List<String> anomalies = new ArrayList<>();
-			for (Map.Entry<Integer, List<Integer>> e : byHousehold.entrySet()) {
+			java.util.Set<Long> dayNumbers = new java.util.HashSet<>();
+			for (long noon : listenedDays) {
+				dayNumbers.add(Visits.day(noon / 60, zone));
+			}
+			int passers = 0;
+			List<Integer> onceLengths = new ArrayList<>();
+			// Households first, the groups without one after them.
+			List<Map.Entry<Integer, List<Integer>>> sections = new ArrayList<>(byHousehold.entrySet());
+			sections.sort((x, y) -> x.getKey() < 0 ? 1 : y.getKey() < 0 ? -1 : Integer.compare(x.getKey(), y.getKey()));
+			for (Map.Entry<Integer, List<Integer>> e : sections) {
 				heading(e.getKey() < 0 ? Ui.word("Ohne Haushalt (zu wenige gemeinsame Nächte)",
 						"No household (too few shared nights)")
 						: Ui.word("Haushalt ", "Household ") + (e.getKey() + 1));
@@ -803,6 +812,18 @@ public final class MainActivity extends Activity implements Feed.Listener {
 				}
 				for (int u : e.getValue()) {
 					List<Joined> unit = units.get(u);
+					Visits.Profile visits = Visits.of(unitMinutes.get(u), dayNumbers,
+							Household.nights(unitMinutes.get(u), zone).size(), h.nights, now / 60, zone);
+					// Passers-by are counted, not shown one by one: they are not the household's business.
+					if (e.getKey() < 0 && visits.kind == Visits.Kind.PASSER) {
+						passers++;
+						continue;
+					}
+					// Here once only: too little to say who it is, and mostly the street's; counted the same way.
+					if (e.getKey() < 0 && visits.stays.size() == 1) {
+						onceLengths.add(visits.typical);
+						continue;
+					}
 					StringBuilder members = new StringBuilder();
 					for (Joined j : unit) {
 						members.append(members.length() > 0 ? ", " : "").append(label(j.latest()));
@@ -812,6 +833,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 					if (e.getKey() >= 0) {
 						unitNotes.add(Ui.word("Haushalt ", "Household ") + (e.getKey() + 1));
 					}
+					unitNotes.addAll(visitLines(visits));
 					List<Routine.Habit> habits = Routine.habits(unitEvents.get(u), listenedDays, zone);
 					for (Routine.Habit hb : habits) {
 						unitNotes.add(habit(hb));
@@ -835,8 +857,8 @@ public final class MainActivity extends Activity implements Feed.Listener {
 							applianceNames.add(label(appliances.get(ap.device).latest()));
 						}
 					}
-					for (String g : Interpret.group(Household.nights(unitMinutes.get(u), zone).size(), h.nights,
-							applianceNames)) {
+					// The nights are in the role line now; only what it switches on is left of the reading.
+					for (String g : Interpret.group(0, 0, applianceNames)) {
 						unitNotes.add(Ui.word("Deutung: ", "Reading: ") + g);
 					}
 					Linker.Track merged = merge(unit);
@@ -857,6 +879,21 @@ public final class MainActivity extends Activity implements Feed.Listener {
 						}
 					}
 				}
+			}
+			if (passers > 0 || !onceLengths.isEmpty()) {
+				heading(Ui.word("Vorbeigehende und einmal Dagewesene", "Passing by and here once"));
+			}
+			if (passers > 0) {
+				text(String.format(Locale.ROOT, Ui.word("%d Gruppen nur kurz da (bis %d min), nicht einzeln gezeigt",
+						"%d groups only briefly here (up to %d min), not shown one by one"), passers, Visits.PASS_MIN));
+			}
+			if (!onceLengths.isEmpty()) {
+				Collections.sort(onceLengths);
+				text(String.format(Locale.ROOT, Ui.word("%d Gruppen nur einmal da, meist %s (%s bis %s), nicht einzeln"
+						+ " gezeigt", "%d groups here only once, typically %s (%s to %s), not shown one by one"),
+						onceLengths.size(), duration(onceLengths.get(onceLengths.size() / 2) * 60L),
+						duration(onceLengths.get(onceLengths.size() / 4) * 60L),
+						duration(onceLengths.get(onceLengths.size() * 3 / 4) * 60L)));
 			}
 			// What each device's kind, place and way of coming and going probably mean.
 			for (Joined j : all) {
@@ -1518,6 +1555,68 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		sb.append(what).append(": ");
 		sb.setSpan(new ForegroundColorSpan(Ui.TEXT_DIM), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 		sb.append(value);
+	}
+
+	/** A group's role guess and what it rests on, as lines for the households screen (see Visits). */
+	private static List<String> visitLines(Visits.Profile p) {
+		List<String> out = new ArrayList<>();
+		String kind;
+		switch (p.kind) {
+		case RESIDENT:
+			kind = String.format(Locale.ROOT, Ui.word("wohnt hier (%d von %d Nächten)", "lives here (%d of %d nights)"),
+					p.nights, p.nightsListened);
+			break;
+		case DAYTIME:
+			kind = Ui.word("tagsüber lange hier (wohnt oder arbeitet hier, nachts woanders)",
+					"here for long days (lives or works here, nights elsewhere)");
+			break;
+		case REGULAR:
+			kind = Ui.word("regelmäßiger Besuch", "regular visitor");
+			break;
+		case OCCASIONAL:
+			kind = Ui.word("gelegentlicher Besuch", "occasional visitor");
+			break;
+		default:
+			kind = Ui.word("geht vorbei", "passes by");
+			break;
+		}
+		String sure = p.confidence == Visits.Confidence.HIGH ? Ui.word("sicher", "likely")
+				: p.confidence == Visits.Confidence.MEDIUM ? Ui.word("wahrscheinlich", "probably")
+						: Ui.word("vermutlich, wenig Daten", "a guess, little data");
+		out.add(Ui.word("Rolle: ", "Role: ") + kind + " (" + sure + ")");
+		if (p.stays.isEmpty()) {
+			return out;
+		}
+		out.add(String.format(Locale.ROOT, Ui.word("an %d von %d Tagen, %d Aufenthalte, meist %s (%s bis %s)",
+				"on %d of %d days, %d stays, typically %s (%s to %s)"), p.days, p.daysListened, p.stays.size(),
+				duration(p.typical * 60L), duration(p.shortish * 60L), duration(p.longish * 60L)));
+		StringBuilder days = new StringBuilder();
+		String[] names = Ui.word("Mo Di Mi Do Fr Sa So", "Mon Tue Wed Thu Fri Sat Sun").split(" ");
+		for (int d = 0; d < 7; d++) {
+			if (p.weekdays[d] > 0) {
+				days.append(days.length() > 0 ? ", " : "").append(names[d]);
+			}
+		}
+		StringBuilder hours = new StringBuilder();
+		for (int h : Visits.mainHours(p)) {
+			hours.append(hours.length() > 0 ? ", " : "").append(String.format(Locale.ROOT, "%02d", h));
+		}
+		out.add(String.format(Locale.ROOT, Ui.word("kommt meist %02d:%02d, geht %02d:%02d; %s; meist um %s Uhr",
+				"usually arrives %02d:%02d, leaves %02d:%02d; %s; mostly at %s h"), p.arrives / 60, p.arrives % 60,
+				p.leaves / 60, p.leaves % 60, days, hours));
+		String last = new SimpleDateFormat("dd.MM. HH:mm", Locale.ROOT).format(new Date(p.last * 60000));
+		StringBuilder when = new StringBuilder(Ui.word("zuletzt da: ", "last here: ") + last);
+		// Not for residents: their stays run through the nights, so the distance between them says nothing.
+		if (p.everyDays > 0 && p.kind != Visits.Kind.RESIDENT) {
+			when.append(p.everyDays <= 1 ? Ui.word("; kommt täglich", "; comes daily")
+					: String.format(Locale.ROOT, Ui.word("; kommt etwa alle %.0f Tage", "; comes about every %.0f days"),
+							p.everyDays));
+		}
+		if (p.awayLong) {
+			when.append(Ui.word("; jetzt länger weg als üblich", "; away longer than usual now"));
+		}
+		out.add(when.toString());
+		return out;
 	}
 
 	private static String duration(long seconds) {

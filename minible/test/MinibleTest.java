@@ -360,7 +360,36 @@ public final class MinibleTest {
 		r = Decoder.decode("101695fe4059044c05" + "164e05" + "01431c0000");
 		check(r.category == Category.SENSOR && has(r, "Scale: 72.35 kg, profile 1"), "S200 weight");
 
-				// Two people 20 kg apart, one drifting by 3 kg, an empty weigh-in.
+				// Visits, in UTC: day 20000 is a Friday. A regular visitor: 45 min at 17:30 on 3 of 4 visitDays days.
+				java.util.Set<Long> visitDays = new java.util.HashSet<>(java.util.Arrays.asList(20000L, 20001L, 20002L, 20003L));
+		java.util.Set<Long> here = new java.util.HashSet<>();
+		for (long d : new long[] {20000, 20001, 20003}) {
+			for (int i = 0; i < 45; i++) {
+				here.add(d * 1440 + 17 * 60 + 30 + i);
+			}
+		}
+		Visits.Profile v = Visits.of(here, visitDays, 0, 4, 20003 * 1440 + 20 * 60, java.util.TimeZone.getTimeZone("UTC"));
+		check(v.kind == Visits.Kind.REGULAR && v.days == 3 && v.typical == 45 && v.arrives == 17 * 60 + 30
+				&& v.weekdays[4] == 1 && v.confidence == Visits.Confidence.MEDIUM, "regular visitor: " + v.kind + " "
+						+ v.days + " " + v.typical + " " + v.arrives);
+		// Passing by: three minutes twice. A long day: 9 hours on 3 days. Away long: every day, now 4 days not.
+		here.clear();
+		for (int i = 0; i < 3; i++) {
+			here.add(20000L * 1440 + 8 * 60 + i);
+			here.add(20001L * 1440 + 8 * 60 + i);
+		}
+		check(Visits.of(here, visitDays, 0, 4, 20003L * 1440, java.util.TimeZone.getTimeZone("UTC")).kind == Visits.Kind.PASSER, "passer-by");
+		here.clear();
+		for (long d : new long[] {20000, 20001, 20002}) {
+			for (int i = 0; i < 540; i++) {
+				here.add(d * 1440 + 8 * 60 + i);
+			}
+		}
+		Visits.Profile longDay = Visits.of(here, visitDays, 0, 4, 20006L * 1440, java.util.TimeZone.getTimeZone("UTC"));
+		check(longDay.kind == Visits.Kind.DAYTIME && longDay.everyDays == 1 && longDay.awayLong, "daytime, away long: "
+				+ longDay.kind + " " + longDay.everyDays + " " + longDay.awayLong);
+
+		// Two people 20 kg apart, one drifting by 3 kg, an empty weigh-in.
 		int[] who = Weighers.assign(new int[] {8700, 8650, 6700, 0, 8900, 6600, 9000});
 		check(java.util.Arrays.equals(who, new int[] {0, 0, 1, -1, 0, 1, 0}), "weighers: "
 				+ java.util.Arrays.toString(who));
