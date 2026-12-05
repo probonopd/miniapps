@@ -94,7 +94,7 @@ final class RadioView extends View {
 			for (int i = 0; i < items.size();) {
 				boolean station = items.get(i).isStation();
 				int start = i, max = station ? (grid ? LOGOS : STATION_ROWS)
-						: Radio.SETTINGS.equals(link) ? (tvButton ? SETTING_ROWS : 3) : LINKS;
+						: Radio.SETTINGS.equals(link) ? (tvSet ? SETTING_ROWS : 3) : LINKS;
 				while (i < items.size() && i - start < max && items.get(i).isStation() == station) i++;
 				screens.add(new Screen(start, i - start, station));
 			}
@@ -113,9 +113,9 @@ final class RadioView extends View {
 	private String tabLink = Radio.FAVORITES;
 	private String playing;
 	private boolean loading;
-	// The top right corner: on a TV set (run with a remote) the TV button, drawn here; elsewhere the power button,
-	// a view of its own over this one.
-	private boolean tvButton;
+	// A TV set, run with a remote: the TV button has the top right corner. Elsewhere the power button (a view of its
+	// own over this one) has it and the TV button is left of it, so that a touch screen can go back to the TV too.
+	private boolean tvSet;
 	private final RectF tv = new RectF();
 	// The remote: a white frame on what OK presses, moved with the arrow keys; shown once an arrow key or OK was used,
 	// and always on a TV set.
@@ -222,9 +222,10 @@ final class RadioView extends View {
 		}
 	}
 
-	void showTvButton(boolean show) {
-		tvButton = show;
-		remote = show;
+	void setTvSet(boolean tvSet) {
+		this.tvSet = tvSet;
+		remote = tvSet;
+		layoutAll();
 		invalidate();
 	}
 
@@ -232,7 +233,7 @@ final class RadioView extends View {
 	private List<RectF> targets() {
 		List<RectF> t = new ArrayList<>();
 		for (RectF r : tabs) t.add(r);
-		if (tvButton) t.add(tv);
+		t.add(tv);
 		Page p = current();
 		if (p == null) return t;
 		Screen s = p.current();
@@ -262,7 +263,7 @@ final class RadioView extends View {
 	private RectF focusTarget() {
 		List<RectF> t = targets();
 		if (focused != null && t.contains(focused)) return focused;
-		int content = tabs.length + (tvButton ? 1 : 0);
+		int content = tabs.length + 1;
 		return t.size() > content ? t.get(content) : t.get(0);
 	}
 
@@ -335,7 +336,7 @@ final class RadioView extends View {
 	 * remote reaches only the long way round); the logo grids, the search and the settings are as everywhere.
 	 */
 	private boolean listMode(Page p) {
-		return tvButton && p != null && !p.grid && !Radio.SEARCH.equals(p.link) && !Radio.SETTINGS.equals(p.link);
+		return tvSet && p != null && !p.grid && !Radio.SEARCH.equals(p.link) && !Radio.SETTINGS.equals(p.link);
 	}
 
 	private int visibleRows(Page p) {
@@ -380,7 +381,7 @@ final class RadioView extends View {
 	/** A tap at this point: true when it hit something of the radio (a button, a tile), false for the TV to zap. */
 	boolean tap(float x, float y) {
 		Page p = current();
-		if (tvButton && tv.contains(x, y)) {
+		if (tv.contains(x, y)) {
 			listener.onTv();
 			return true;
 		}
@@ -618,10 +619,11 @@ final class RadioView extends View {
 		gap = Math.min(w, h) / 32f;
 		barHeight = PowerButton.height(h);
 		text.setTextSize(barHeight * 0.4f);
-		// Tabs of the same width; the power button or the TV button has the top right corner.
-		float tabWidth = (w - PowerButton.width(h)) / (float) tabs.length;
+		// Tabs of the same width; then the TV button, and on a touch screen the power button in the corner.
+		float corner = PowerButton.width(h) * (tvSet ? 1 : 2);
+		float tabWidth = (w - corner) / (float) tabs.length;
 		float m = barHeight * 0.1f;
-		tv.set(w - PowerButton.width(h) + m, m, w - m, barHeight - m);
+		tv.set(w - corner + m, m, w - corner + PowerButton.width(h) - m, barHeight - m);
 		for (int i = 0; i < tabs.length; i++) tabs[i].set(i * tabWidth, 0, (i + 1) * tabWidth, barHeight);
 		// The bottom bar: back at the left, previous and next at the right, wide apart so that they are not mixed up.
 		Page p = current();
@@ -661,7 +663,7 @@ final class RadioView extends View {
 		}
 		layoutKeyboard(w, top, height);
 		// Settings: rows across the width, the name at the left, the buttons at the right.
-		int settingRows = tvButton ? SETTING_ROWS : 3;
+		int settingRows = tvSet ? SETTING_ROWS : 3;
 		float rh = Math.min((height - (settingRows + 1) * gap) / settingRows, barHeight * 1.1f);
 		float ry0 = top + (height - settingRows * rh - (settingRows - 1) * gap) / 2;
 		for (int i = 0; i < settingRows; i++) {
@@ -735,11 +737,9 @@ final class RadioView extends View {
 			}
 			drawNav(canvas, p);
 		}
-		if (tvButton) {
-			fill.setColor(ACCENT);
-			canvas.drawRoundRect(tv, tv.height() / 2, tv.height() / 2, fill);
-			canvas.drawText("TV", tv.centerX(), tv.centerY() - (text.ascent() + text.descent()) / 2, text);
-		}
+		fill.setColor(ACCENT);
+		canvas.drawRoundRect(tv, tv.height() / 2, tv.height() / 2, fill);
+		canvas.drawText("TV", tv.centerX(), tv.centerY() - (text.ascent() + text.descent()) / 2, text);
 		if (loading) {
 			// Something happens: the page dims until the new one is there.
 			fill.setColor(0x99000000);

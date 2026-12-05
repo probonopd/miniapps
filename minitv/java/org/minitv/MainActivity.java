@@ -262,7 +262,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				backToTv();
 			}
 		});
-		radio.showTvButton(Playlist.tvDevice());
+		radio.setTvSet(Playlist.tvDevice());
 		root.addView(radio, new FrameLayout.LayoutParams(-1, -1));
 		notice = new View(this);
 		notice.setVisibility(View.GONE);
@@ -351,8 +351,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		channel = playlist.names.indexOf(prefs.getString("name", null));
 		// Never start on the HDMI input by default.
 		if (channel < 0) channel = Playlist.HDMI.equals(playlist.urls.get(0)) && playlist.urls.size() > 1 ? 1 : 0;
-		lightScreen();
-		createPlayer();
+		// In standby the TV stays off when this screen comes back (another app was in front); a touch turns it on.
+		if (mode == Mode.PLAYING) {
+			lightScreen();
+			createPlayer();
+		}
 		watchVolume();
 		((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
 				new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), networkUp);
@@ -510,8 +513,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	/**
-	 * A click or tap on the left half of the screen zaps down, on the right half up (the remote's channel keys for a
-	 * mouse or a touch screen). A touch while a message is shown ends the message and does nothing else; nothing happens while the list is open; in a call the touches go to the call page, and a
+	 * A click or tap on the left third of the screen zaps down, on the right third up (the remote's channel keys for a
+	 * mouse or a touch screen), and in the middle opens the channel list (the Menu key), which is then used by touch. A touch while a message is shown ends the message and does nothing else; in a call the touches go to the call page, and a
 	 * movement of more than a few dozen pixels is not a click.
 	 */
 	@Override
@@ -540,26 +543,59 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				touchEndedMessage = false;
 				return true;
 			}
-			if (touchHeld || Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48) return true;
+			if (touchHeld) return true;
+			boolean moved = Math.abs(e.getX() - touchX) > 48 || Math.abs(e.getY() - touchY) > 48;
+			// A drag only moves through the open channel list; elsewhere it is not a click.
+			if (moved && !list.isOpen()) return true;
 			MqttService.keyPressed();
 			// Standby after Ausschalten: a touch anywhere turns the TV on again, nothing else.
 			if (mode == Mode.STANDBY) {
 				turnOn();
 				return true;
 			}
-			if (power.getVisibility() == View.VISIBLE && e.getX() >= power.getLeft() && e.getY() < power.getBottom()) {
+			if (!moved && power.getVisibility() == View.VISIBLE && e.getX() >= power.getLeft() && e.getY() < power.getBottom()) {
 				powerOff();
 				return true;
 			}
-			if (list.isOpen()) return true;
+			if (list.isOpen()) {
+				touchList(e.getX(), e.getY(), moved);
+				return true;
+			}
 			if (radioOn() && radio.tap(e.getX(), e.getY())) return true;
-			zap(e.getX() < root.getWidth() / 2f ? -1 : 1);
+			// The middle third opens the channel list (the Menu key), the thirds left and right of it zap.
+			float third = root.getWidth() / 3f;
+			if (e.getX() >= third && e.getX() < 2 * third) {
+				openList();
+				return true;
+			}
+			zap(e.getX() < third ? -1 : 1);
 			// After the zap, whose tune hides it.
 			if (!radioOn()) showPower(POWER_MS);
 			return true;
 		default:
 			return true;
 		}
+	}
+
+	/**
+	 * The open channel list on a touch screen, which has no keys for it: a drag up or down moves through it, a tap on a
+	 * row tunes that channel, a tap beside the list closes it.
+	 */
+	private void touchList(float x, float y, boolean moved) {
+		if (moved) {
+			View row = list.getChildAt(0);
+			int steps = row == null ? 0 : Math.round((touchY - y) / row.getHeight());
+			if (steps != 0) moveList(steps);
+			return;
+		}
+		if (x < list.getLeft() || x >= list.getRight() || y < list.getTop() || y >= list.getBottom()) {
+			closeList();
+			return;
+		}
+		int index = list.pointToPosition((int) (x - list.getLeft()), (int) (y - list.getTop()));
+		if (index == android.widget.AdapterView.INVALID_POSITION) return;
+		list.select(index);
+		chooseListed();
 	}
 
 	private final Runnable holdTouch = () -> touchHeld = radioOn() && radio.hold(touchX, touchY);
@@ -636,7 +672,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			break;
 		case PLAYING:
 			lightScreen();
-			if (player == null) {
+			// While another app is in front (onNewIntent comes before onStart) start() creates the player when this
+			// screen comes back; a player made here as well would be lost and play on, unstoppable, under the next.
+			if (player == null && running) {
 				createPlayer();
 				tune();
 			}

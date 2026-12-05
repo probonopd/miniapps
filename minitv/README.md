@@ -47,7 +47,7 @@ The unit then boots into the picture and the Home key returns to it.
 | Channel up | Channel up, Up, Page up |
 | Channel down | Channel down, Down, Page down |
 | Video call of the family room | Green color key (only when the setting `jitsi_room` is set; see "Video calls") |
-| Channel down / up with a mouse or touch screen | Click or tap the left half of the screen (down) or the right half (up). A press that moves more than 48 px is not a click. Nothing happens while a message is shown, in a video call or while the channel list is open. |
+| Channel down / up with a mouse or touch screen | Click or tap the left third of the screen (down) or the right third (up); the middle third opens the channel list, as the Menu key does. In the open list a drag up or down moves through it, a tap on a channel tunes it and a tap beside the list closes it. A press that moves more than 48 px is not a click. Nothing happens while a message is shown or in a video call. |
 | Volume up / down | Right / Left (system music volume, no on-screen display). The Volume keys themselves are handled by the system before the app sees them, so the system's own volume bar appears. |
 
 Every other key is swallowed.
@@ -322,8 +322,9 @@ time, and big buttons only where there is somewhere to go.
 - Remote: the arrow keys move a white frame over everything on the screen (tabs, stations, buttons, keyboard), OK
   presses what is framed, holding OK for 3 seconds gives or takes a heart, Back goes up a page; Channel +/- still
   change the channel. Holding Back or Menu still opens the list of other home apps.
-- On a TV set (the TV input framework is there, as for the HDMI channel) the top right corner has a blue TV button:
-  back to the TV channel watched before the radio (else the first stream of the playlist).
+- A blue TV button goes back to the TV channel watched before the radio (else the first stream of the playlist): on a
+  TV set (the TV input framework is there, as for the HDMI channel) in the top right corner, elsewhere left of the
+  power button.
   There the pages further down (categories, stations by genre or country, search results) are one column that
   scrolls with Up and Down instead of screens with previous / next buttons, with a scroll bar at the right; the
   settings show all five rows at once.
@@ -336,7 +337,7 @@ time, and big buttons only where there is somewhere to go.
 
 A big red button with the power symbol and "AUS" ("OFF" in other languages) is at the top right on the radio, with
 the channel list, and for 5 seconds after a touch on the TV picture. Not on a TV set (TV input framework present): a
-remote cannot press it, and its radio has the TV button in that corner instead. It ends the TV: the device's own home screen
+remote cannot press it, and its radio has the TV button in that corner instead (elsewhere the TV button is left of it). It ends the TV: the device's own home screen
 comes, or, where this app is the home screen, the next other launcher (as with three presses of Home); the player
 stops. Starting the TV, a channel change and choosing a station switch a display that was darkened by voice or
 `cmd/screen` on again; a stream that is tried again does not, so a dark display stays dark while it plays on.

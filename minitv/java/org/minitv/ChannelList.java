@@ -110,6 +110,12 @@ final class ChannelList extends ListView {
 		return cursor;
 	}
 
+	/** A row chosen by touch: it becomes the selected one. */
+	void select(int index) {
+		cursor = index;
+		refresh();
+	}
+
 	void move(int step) {
 		cursor = (cursor + step + names.size()) % names.size();
 		refresh();

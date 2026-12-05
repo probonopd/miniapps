@@ -75,8 +75,8 @@ bass and treble). Hold a station for 3 seconds to give it a heart, and again to 
 the heart page itself. There is room for 12 hearts: when all are given, the radio asks which station should make room. "Zurück" at the bottom goes back; the arrows show the next or previous stations.
 
 The red button "AUS" at the top right ends the TV and the radio. On the TV picture it shows for a few seconds after
-you touch the screen. On a projector or TV box there is no "AUS" button; there the radio has a blue "TV" button in
-that place, which goes back to television.
+you touch the screen. On the radio a blue "TV" button left of it goes back to television. On a projector or TV box
+there is no "AUS" button; there the "TV" button has that place.
 
 With the remote on the radio: the arrow keys move the white frame, OK chooses, holding OK for 3 seconds gives or takes
 a heart, Back goes back; Channel + and - change the channel.
