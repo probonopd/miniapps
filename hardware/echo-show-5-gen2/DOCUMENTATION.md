@@ -488,6 +488,22 @@ Fire OS's `services.odex` also names a switch for hiding all crash and "not resp
 (`MASTER_DISABLE_ANR_CRASH_DIALOGS_KEY`, and the property `persist.sys.disable_anrcd`). Untested and not set: crash
 dialogs of other apps stay visible.
 
+### Amazon's side panel (2026-12-05)
+
+A swipe from the left screen edge opened Amazon's side panel over any app: a "Wecker" button and "Fehler: Ihr Gerät
+konnte sich nicht mit dem Netzwerk verbinden", since the firewall blocks its servers. It is `com.amazon.anchordian`
+(the same persistent app as above): the panel, Alexa speech-client receivers and Amazon account plumbing, none of
+which minitv uses. It is disabled for user 0:
+
+```
+pm disable-user --user 0 com.amazon.anchordian
+```
+
+- Unlike SystemUI, this disable holds across reboots, and the swipe no longer opens the panel.
+- Fire OS still starts its persistent process at boot (named `com.android.systemui`); it opens no windows.
+- `pm uninstall -k --user 0 com.amazon.anchordian` reports "Success" but is undone at the next boot.
+- Undo: `pm enable com.amazon.anchordian`.
+
 ---
 
 ## 10c. Bluetooth LE reception (2026-12-01)

@@ -77,7 +77,8 @@ com.amazon.wifi.sync
 com.amazon.whisperjoin.middleware
 com.amazon.device.smarthome.ota
 com.amazon.device.rdmapplication
-com.amazon.alarms"
+com.amazon.alarms
+com.amazon.anchordian"
 
 note "stopping telemetry / smarthome / discovery / location daemons"
 SERVICES="aal aal-metric trackerd dha_service inlocservice halo-hub-broker
