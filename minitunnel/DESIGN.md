@@ -221,7 +221,8 @@ Rules:
 - **Failure isolation**: each client is served by its own goroutine, which recovers from a panic and closes only
   that client; a client that does not read is closed when its queue (100 lines) is full. The tunnel code shares
   nothing with it but the broker connection.
-- **Logging**: connects, refusals and errors of clients (not their messages) in logcat and `tunnel.log`.
+- **Logging**: connects, refusals and errors of clients (not their messages) in logcat and `tunnel.log` (which
+  rotates at 512 KB, one old file kept).
 
 On the Echo the service runs in the SELinux domain `su` (before: `adbd`; both are permissive on this boot image):
 apps may connect to sockets of `su` processes through the rule jdwpallow loads at boot, and to those of `adbd` not.

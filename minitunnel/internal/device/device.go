@@ -150,7 +150,7 @@ func New(dir string, out io.Writer) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	logFile, err := os.OpenFile(filepath.Join(dir, LogFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	logFile, err := openRotating(filepath.Join(dir, LogFile), LogLimit)
 	if err != nil {
 		return nil, err
 	}

@@ -30,7 +30,8 @@ the Eclipse MQTT client, golang.org/x/crypto and x/term) are pinned in `go.sum`.
 Echo Show: `hardware/echo-show-5-gen2/scripts/install-minitunnel.sh` puts the binary to `/system/bin`, the init
 service (its own uid 2970, not root; init creates `/data/minitunnel`) and that uid into the firewall's allow list.
 Reboot once (init reads new services only at boot), then `minitunnel provision NAME --serial ADDRESS:5555` from the
-PC in the same LAN. The device's log: `logcat -s minitunnel` and `/data/minitunnel/tunnel.log`.
+PC in the same LAN. The device's log: `logcat -s minitunnel` and `/data/minitunnel/tunnel.log` (at most 512 KB, then
+it becomes `tunnel.log.1`, one old file kept: the devices run for years unattended).
 
 A rooted device whose system partition stays untouched (Magisk, adb as the shell user with `su`, e.g. the HY310
 projectors): `magisk/install.sh SERIAL` installs a Magisk module instead, whose loop runs minitunnel with the same
