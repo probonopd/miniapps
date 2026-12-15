@@ -628,7 +628,7 @@ public final class MainActivity extends Activity implements Feed.Listener {
 
 	@Override
 	public void weighIns(JSONArray w) {
-		weighIns = w;
+		weighIns = oneWeighing(w);
 		if (screen == Screen.SERIES) {
 			showSeries();
 		}
@@ -1590,6 +1590,30 @@ public final class MainActivity extends Activity implements Feed.Listener {
 		sb.append(what).append(": ");
 		sb.setSpan(new ForegroundColorSpan(Ui.TEXT_DIM), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 		sb.append(value);
+	}
+
+	/** Two weigh-ins of the same weight this close are one weighing: the scale keeps some twice (seen: 74 s apart). */
+	private static final long SAME_WEIGHING_S = 120;
+
+	/** The weigh-ins (oldest first) with each weighing once. */
+	private static JSONArray oneWeighing(JSONArray all) {
+		JSONArray out = new JSONArray();
+		long lastTime = -1;
+		int lastWeight = -1;
+		try {
+			for (int i = 0; i < all.length(); i++) {
+				JSONArray w = all.getJSONArray(i);
+				if (w.getInt(3) == lastWeight && w.getLong(0) - lastTime <= SAME_WEIGHING_S) {
+					continue;
+				}
+				lastTime = w.getLong(0);
+				lastWeight = w.getInt(3);
+				out.put(w);
+			}
+		} catch (JSONException e) {
+			throw new IllegalStateException(e);
+		}
+		return out;
 	}
 
 	/** A group's role guess and what it rests on, as lines for the households screen (see Visits). */
