@@ -208,31 +208,45 @@ public final class BleScan {
 		Context context = (Context) thread.getClass().getMethod("getSystemContext").invoke(thread);
 		scan.scale = new S200(context, new S200.Listener() {
 			@Override
-			public void weighIns(final List<S200.WeighIn> records) {
+			public boolean weighIns(final List<S200.WeighIn> records) {
+				final boolean[] stored = {false};
+				final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
 				scan.main.post(new Runnable() {
 					@Override
 					public void run() {
-						// A weigh-in new to the log and from the last minutes is the one that woke the scale: the
-						// session usually comes after it finished, too late for the live readings, so this is
-						// where its final weight is announced.
-						S200.WeighIn newest = null;
-						List<S200.WeighIn> added = scan.log.weighIns(records);
-						if (!added.isEmpty()) {
-							// minible's tile: the announcement came from the broadcast, before this was stored.
-							scan.pushWeighIns();
-							scan.publishScale();
-						}
-						for (S200.WeighIn w : added) {
-							// 0.00 kg: nobody stood on it long enough; nothing to say.
-							if (w.weight > 0 && (newest == null || w.scaleTime > newest.scaleTime)) {
-								newest = w;
+						try {
+							// A weigh-in new to the log and from the last minutes is the one that woke the scale:
+							// the session usually comes after it finished, too late for the live readings, so this
+							// is where its final weight is announced.
+							S200.WeighIn newest = null;
+							List<S200.WeighIn> added = scan.log.weighIns(records);
+							// On flash before the scale is told to delete them.
+							stored[0] = scan.log.sync();
+							if (!added.isEmpty()) {
+								// minible's tile: the announcement came from the broadcast, before this was stored.
+								scan.pushWeighIns();
+								scan.publishScale();
 							}
-						}
-						if (newest != null && System.currentTimeMillis() / 1000 - newest.time <= ANNOUNCE_S) {
-							scan.announce(newest);
+							for (S200.WeighIn w : added) {
+								// 0.00 kg: nobody stood on it long enough; nothing to say.
+								if (w.weight > 0 && (newest == null || w.scaleTime > newest.scaleTime)) {
+									newest = w;
+								}
+							}
+							if (newest != null && System.currentTimeMillis() / 1000 - newest.time <= ANNOUNCE_S) {
+								scan.announce(newest);
+							}
+						} finally {
+							done.countDown();
 						}
 					}
 				});
+				try {
+					return done.await(10, java.util.concurrent.TimeUnit.SECONDS) && stored[0];
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
 			}
 
 			@Override
@@ -251,8 +265,16 @@ public final class BleScan {
 				scan.main.post(new Runnable() {
 					@Override
 					public void run() {
-						scan.log.weighIns(java.util.Collections.singletonList(w));
-						scan.announce(w);
+						if (!scan.log.weighIns(java.util.Collections.singletonList(w)).isEmpty()) {
+							// A weigh-in read live is not stored on the scale: this is its only way out.
+							scan.pushWeighIns();
+							scan.publishScale();
+						}
+						// On connecting the scale sends its last weigh-in again as finished: said only when it is
+						// recent (a helper started anew forgot what it said, and repeated an old one, 2026-12-15).
+						if (System.currentTimeMillis() / 1000 - w.time <= ANNOUNCE_S) {
+							scan.announce(w);
+						}
 					}
 				});
 			}

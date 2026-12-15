@@ -445,6 +445,21 @@ final class BleLog {
 				+ " AND n.weight = weighins.weight)", new Object[] {S200.PLAUSIBLE_S, offset});
 	}
 
+	/**
+	 * Puts everything committed so far into the database file and onto flash (a write-ahead log commit with
+	 * synchronous NORMAL can be lost in a power cut): before weigh-ins are deleted on the scale. False if it
+	 * could not complete.
+	 */
+	boolean sync() {
+		Cursor c = db.rawQuery("PRAGMA wal_checkpoint(FULL)", null);
+		try {
+			// Column 0 is 1 when a reader kept the checkpoint from completing: then nothing is acknowledged.
+			return c.moveToFirst() && c.getInt(0) == 0;
+		} finally {
+			c.close();
+		}
+	}
+
 	/** Two weigh-ins of the same weight this close are one weighing (see scaleState). */
 	static final long SAME_WEIGHING_S = 120;
 

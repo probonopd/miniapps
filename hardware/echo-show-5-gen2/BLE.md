@@ -445,11 +445,25 @@ such session failed, and one left the scale stuck (2026-12-15).
 
 ### 11.2 A session
 
-Scanning pauses, the helper connects, logs in with the token, reads every stored weigh-in (6.1), sets the scale's
-clock (property 2.2), reads the battery state (7.6), disconnects and waits for the disconnect before it closes the
-connection (closing at once left the link up and kept the scale awake). Then scanning goes on. A session takes
-about 4 s. Nothing on the scale is deleted or changed except its clock. The result is in the status line
-(`status` table, minible's header), e.g. `scale: read 12 stored weigh-ins, clock set, battery ok`.
+Scanning pauses, the helper connects, logs in with the token, reads every stored weigh-in (6.1), stores them and
+writes the log through to flash, then acknowledges them (6.2), and the scale deletes them, as the Xiaomi app does.
+It reads the battery state (7.6), disconnects and waits for the disconnect before it closes the connection
+(closing at once left the link up and kept the scale awake). Then scanning goes on. A session takes about 4 s. The
+result is in the status line (`status` table, minible's header), e.g.
+`scale: read 3 stored weigh-ins, acknowledged 3, battery ok`.
+
+Why acknowledge: the scale keeps asking for a connection while it holds weigh-ins nobody acknowledged; without it
+the helper read the same weigh-ins every 30 s (2026-12-15). Weigh-ins that could not be written to flash are not
+acknowledged and stay on the scale. A session also starts only when the scale's frame counter has moved on since
+the last one (a weigh-in moves it).
+
+The clock is not set: after each set the scale saved its newest weigh-in again under the new time and asked for a
+connection to hand it over, which made a loop of sessions and announced weigh-ins that nobody made (2026-12-15).
+
+A weighing that ends while a session is connected comes as a finished event (5.4) instead: the scale does not store
+it then, so it is logged, published and announced from that event. On connecting the scale also sends its last
+weigh-in again as finished; any weigh-in is announced only when it is at most 3 minutes old, so that an old one is
+never said again (a helper that has just started does not remember what it said).
 
 The scale keeps some weigh-ins twice, a fixed time apart (74 s on 2026-12-15): two of the same weight within
 2 minutes count as one weighing in MQTT and in minible (the table keeps both).

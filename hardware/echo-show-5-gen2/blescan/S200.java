@@ -41,8 +41,10 @@ import javax.crypto.spec.SecretKeySpec;
  *
  * Follows github.com/faraga1/xiaomi-scale-s200-ble (scale_reader.py, verified on a real S200) step by step: MTU
  * probe, then the Xiaomi login (miauth with the device's TOKEN: HKDF-SHA256 "mible-login-info", HMAC both ways),
- * then MIoT over AES-CCM: hello, action 6.1 (stored count), event 6.1 (the records). Deliberately not: action 7.1
- * (it overwrites the scale's clock and its user's profile) and 6.2 (deleting: the Xiaomi app would lose them).
+ * then MIoT over AES-CCM: hello, action 6.1 (stored count), event 6.1 (the records), and once they are on flash
+ * action 6.2, which acknowledges them and makes the scale delete them, as the Xiaomi app does: the scale keeps
+ * asking for a connection while it holds unacknowledged weigh-ins. Deliberately not: action 7.1 (it overwrites
+ * the user list) and setting the clock (see session()).
  *
  * When: by events, never on a timer. After a weigh-in the scale asks for a connection: its frames carry the
  * "solicited" bit (frame control 0x0200) for minutes. It does so for some seconds before each status burst too
@@ -178,7 +180,8 @@ final class S200 {
 
 	/** All on the protocol thread. */
 	interface Listener {
-		void weighIns(List<WeighIn> records);
+		/** Stores weigh-ins read from the scale; returns once they are safely on flash (then they may be deleted). */
+		boolean weighIns(List<WeighIn> records);
 
 		/** A live reading while someone stands on the scale: weight in 0.01 kg, and whether it is stable. */
 		void live(int weight, boolean stable);
@@ -209,6 +212,12 @@ final class S200 {
 	/** Per scale (by address, in memory only): the last weigh-in broadcast, so that its repeats count once. */
 	private final java.util.Map<String, String> announced = new java.util.HashMap<>();
 	/** The current period of asking for a connection: since when, last frame, a status seen, a session started. */
+	/**
+	 * The frame counter when the last session started: asking with the same counter asks for weigh-ins already
+	 * read (the scale keeps asking while they are not deleted on it, which this helper does not do), so it starts
+	 * no session; a weigh-in moves the counter on. Seen: a session every 30 s without it (2026-12-15).
+	 */
+	private int sessionCounter = -1;
 	private long askingSince;
 	private long askingLast;
 	private boolean askingStatus;
@@ -342,8 +351,10 @@ final class S200 {
 				readAsked = false;
 				pending = device;
 			}
-			if (!askingServed && !askingStatus && askingLast == now && now - askingSince >= SOLICITED_MS) {
+			if (!askingServed && !askingStatus && askingLast == now && now - askingSince >= SOLICITED_MS
+					&& b.counter != sessionCounter) {
 				askingServed = true;
+				sessionCounter = b.counter;
 				pending = device;
 			}
 		}
@@ -440,15 +451,18 @@ final class S200 {
 				}
 				List<WeighIn> records = link.readStored();
 				realTimes(records, System.currentTimeMillis() / 1000);
-				listener.weighIns(records);
-				String clock;
-				try {
-					link.setClock(System.currentTimeMillis() / 1000);
-					clock = "clock set";
-				} catch (ProtocolException e) {
-					// Informative like the battery: a refusal must not cost the session.
-					clock = "clock not set (" + e.getMessage() + ")";
+				// Acknowledged, as the Xiaomi app does, only once kept for good: the scale then deletes them and stops
+				// asking for a connection to hand them over (it asked every 30 s while they stayed, 2026-12-15).
+				String acknowledged = "";
+				if (!records.isEmpty()) {
+					if (!listener.weighIns(records)) {
+						throw new ProtocolException("weigh-ins not stored, not acknowledged");
+					}
+					acknowledged = ", acknowledged " + link.acknowledge(records);
 				}
+				// The scale's clock is not set: after each set it saved its newest weigh-in again under the new time
+				// and asked for a connection to hand it over, a session every 30 s with "new" weigh-ins announced
+				// (2026-12-15). Its clock was set once and keeps time; realTimes covers a scale whose clock was never set.
 				String battery;
 				try {
 					Integer b = link.battery();
@@ -460,7 +474,7 @@ final class S200 {
 					// Only informative: its failure must not cost the session.
 					battery = "unreadable (" + e.getMessage() + ")";
 				}
-				return "read " + records.size() + " stored weigh-ins, " + clock + ", battery " + battery;
+				return "read " + records.size() + " stored weigh-ins" + acknowledged + ", "+ "battery " + battery;
 			}
 			return last;
 		} catch (ProtocolException e) {
@@ -741,16 +755,30 @@ final class S200 {
 		}
 
 		/**
-		 * Sets the scale's clock, property 2.2 (Unix seconds), so that stored weigh-ins carry real times. Only the
-		 * clock: the Xiaomi app sets it through action 7.1, which also replaces the user list.
+		 * Action 6.2 with the record numbers, 20 at a time as the reference does: the scale deletes them. Returns how
+		 * many were acknowledged.
 		 */
-		void setClock(long unixSeconds) throws ProtocolException, InterruptedException {
-			byte[] body = {1, 2, 2, 0, 0x04, 0x50, (byte) unixSeconds, (byte) (unixSeconds >> 8),
-				(byte) (unixSeconds >> 16), (byte) (unixSeconds >> 24)};
-			Miot.Message r = request(OP_SET, body, RESULT_MS);
-			if (r.op != OP_SET_RESULT || r.status != 0) {
-				throw new ProtocolException("clock refused, status " + r.status);
+		int acknowledge(List<WeighIn> records) throws ProtocolException, InterruptedException {
+			List<Long> numbers = new ArrayList<>();
+			for (WeighIn w : records) {
+				if (w.no >= 0) {
+					numbers.add(w.no);
+				}
 			}
+			for (int i = 0; i < numbers.size(); i += 20) {
+				StringBuilder list = new StringBuilder();
+				for (long n : numbers.subList(i, Math.min(numbers.size(), i + 20))) {
+					list.append(list.length() > 0 ? "," : "").append(n);
+				}
+				byte[] text = list.toString().getBytes(StandardCharsets.US_ASCII);
+				int typeLen = 0xA000 | text.length;
+				byte[] body = concat(new byte[] {6, 2, 1, 2, 0, (byte) typeLen, (byte) (typeLen >> 8)}, text);
+				Miot.Message r = request(OP_ACTION, body, RESULT_MS);
+				if (r.op != OP_RESULT || r.status != 0) {
+					throw new ProtocolException("acknowledge refused, status " + r.status);
+				}
+			}
+			return numbers.size();
 		}
 
 		/** Battery state, property 7.6 (read only): 0 enough, 1 low, 2 very low; null if the scale did not say. */
