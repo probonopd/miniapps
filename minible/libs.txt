@@ -3,3 +3,5 @@ G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
 M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
 # FreeSans Bold, the typeface of all texts (GNU FreeFont, GPLv3 with the font exception: embedding it in a document or app does not make that GPL)
 U|https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip
+# Android 7.1 (API 25), the Echo Show's: its android.jar fails the builds of minible and blescan on newer APIs
+U|https://dl.google.com/android/repository/platform-25_r03.zip
