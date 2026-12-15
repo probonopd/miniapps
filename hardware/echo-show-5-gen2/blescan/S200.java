@@ -44,12 +44,15 @@ import javax.crypto.spec.SecretKeySpec;
  * then MIoT over AES-CCM: hello, action 6.1 (stored count), event 6.1 (the records). Deliberately not: action 7.1
  * (it overwrites the scale's clock and its user's profile) and 6.2 (deleting: the Xiaomi app would lose them).
  *
- * When: by events, never on a timer. The scale advertises all the time; the frame counter in its broadcasts goes
- * up by one with each weigh-in, and the weigh-in broadcast (object 0x4E16, repeated for about a second) carries
- * the final weight. Each new weigh-in broadcast is announced at once, and each new counter value starts one short
- * session (read, set the clock, read the battery, close). Earlier tries with wake periods, delays and session
- * limits were either too late or connected to an idle scale and lit its display; live readings (5.3) go only to a
- * client already logged in when the weighing ends, and nothing in the broadcasts comes before that.
+ * When: by events, never on a timer. After a weigh-in the scale asks for a connection: its frames carry the
+ * "solicited" bit (frame control 0x0200) for minutes. It does so for some seconds before each status burst too
+ * (every few hours, object 0x6623), and then it takes no connection: sessions started then failed every time and
+ * one left the scale stuck (2026-12-15). So a session starts once the scale has asked for SOLICITED_MS without a
+ * status frame, one per period of asking. A weigh-in broadcast (object 0x4E16, with the final weight) is announced
+ * at once and starts a session as well; the scale sent one only once in two weeks (2026-12-04, right after its
+ * clock was set), so it cannot be the only trigger. Not the frame counter: it goes up for status bursts too. A
+ * session reads everything the scale stored, so a weigh-in nothing was heard of comes with the next. Live readings
+ * (5.3) go only to a client already logged in when the weighing ends, and nothing in the broadcasts comes before.
  *
  * Wedging: failed or timed-out connections once left an S200 stuck "connected" for days, sending nothing until
  * its batteries were taken out. So: one attempt per weigh-in, a timeout on every step, the connection always
@@ -64,9 +67,15 @@ final class S200 {
 	/** MiBeacon product IDs of the S200, after ESPHome's xiaomi_body_scale. */
 	static final int[] PRODUCTS = {0x45C9, 0x4C04, 0x4DCB};
 	private static final String TAG = "blescan";
-	/** MiBeacon objects: a finished weigh-in, and the scale's periodic status. */
+	/** MiBeacon objects: a finished weigh-in, and the scale's status. */
 	static final int WEIGH_IN = 0x4E16;
 	private static final int STATUS = 0x6623;
+	/** Frame control bit: the device asks for a connection. */
+	private static final int SOLICITED = 0x0200;
+	/** How long the scale must ask without a status frame before a session starts. */
+	private static final long SOLICITED_MS = 20_000;
+	/** Missing request frames this long end a period of asking (they come about once a second). */
+	private static final long SOLICITED_GAP_MS = 10_000;
 	/** Bluetooth's own start: a connection attempt into it once crashed Android's Bluetooth process. */
 	private static final long AFTER_ENABLE_MS = 60_000;
 	private volatile long enabledAt;
@@ -183,20 +192,34 @@ final class S200 {
 		/** The battery state the scale reported (property 7.6), raw. */
 		void battery(int state);
 
+		/** Scanning off for a session and on again after it; returns when done. */
+		void scanning(boolean on);
+
+		/** When Bluetooth was last restarted for the scale (0: never), and to restart it now (see Recovery). */
+		long lastBluetoothRestart();
+
+		void restartBluetooth(String why);
+
 		void status(String status);
 	}
 
 	private final Context context;
 	private final Listener listener;
 	private final List<byte[]> tokens = new ArrayList<>();
-	/**
-	 * Per scale (by address, in memory only): the last frame counter, and the last weigh-in broadcast announced.
-	 * Unknown after a restart: the first frame only sets them.
-	 */
-	private final java.util.Map<String, Integer> counters = new java.util.HashMap<>();
+	/** Per scale (by address, in memory only): the last weigh-in broadcast, so that its repeats count once. */
 	private final java.util.Map<String, String> announced = new java.util.HashMap<>();
+	/** The current period of asking for a connection: since when, last frame, a status seen, a session started. */
+	private long askingSince;
+	private long askingLast;
+	private boolean askingStatus;
+	private boolean askingServed;
 	/** A weigh-in to read whose session could not start yet (Bluetooth starting, another session running). */
 	private BluetoothDevice pending;
+	private final Recovery recovery = new Recovery();
+	private static final String NO_ANSWER = "no connection: no answer from the stack";
+
+	/** A read was asked for by hand (READ_REQUEST): the next frame of the scale starts a session. */
+	private boolean readAsked;
 	private volatile boolean busy;
 	/** For the wedge check: when the scale was last heard, and how our last connection ended. */
 	private volatile long lastHeard;
@@ -208,6 +231,8 @@ final class S200 {
 	S200(Context context, Listener listener) {
 		this.context = context;
 		this.listener = listener;
+		// The helper also starts right after a Bluetooth restart (see Recovery): no connection into that start.
+		enabledAt = System.currentTimeMillis();
 		load();
 	}
 
@@ -281,9 +306,10 @@ final class S200 {
 		enabledAt = System.currentTimeMillis();
 	}
 
-	/** A frame of an S200: announces a new weigh-in broadcast, and reads the scale once per new frame counter. */
+	/** A frame of an S200: a weigh-in broadcast is announced; it, or the scale asking for a connection, starts a session. */
 	void frame(BluetoothDevice device, MiBeacon.Beacon b) {
-		lastHeard = System.currentTimeMillis();
+		long now = System.currentTimeMillis();
+		lastHeard = now;
 		byte[] w = b.object(WEIGH_IN);
 		String address = device.getAddress();
 		synchronized (this) {
@@ -292,15 +318,41 @@ final class S200 {
 				String key = in.scaleTime + "," + in.weight;
 				if (!key.equals(announced.put(address, key)) && in.weight >= 100 && in.weight <= 30000) {
 					listener.broadcast(in);
+					pending = device;
+					// The asking that follows is for this weigh-in: no second session for it.
+					askingServed = true;
 				}
 			}
-			Integer before = counters.put(address, b.counter);
-			// The periodic status may count too; it is no weigh-in and was when connections wedged the scale.
-			if (before != null && before != b.counter && (b.object(STATUS) == null || w != null)) {
+			if ((b.control & SOLICITED) != 0) {
+				if (now - askingLast > SOLICITED_GAP_MS) {
+					askingSince = now;
+					askingStatus = false;
+					askingServed = false;
+				}
+				askingLast = now;
+			} else if (b.object(STATUS) != null) {
+				// A status burst: the asking before it was for that, and the scale takes no connection now.
+				askingStatus = true;
+			} else if (w == null) {
+				// An idle frame ends the period: weighing again right after is a new period, with its own session
+				// (two weigh-ins 30 s apart were taken for one, 2026-12-15).
+				askingLast = 0;
+			}
+			if (readAsked) {
+				readAsked = false;
+				pending = device;
+			}
+			if (!askingServed && !askingStatus && askingLast == now && now - askingSince >= SOLICITED_MS) {
+				askingServed = true;
 				pending = device;
 			}
 		}
 		start();
+	}
+
+	/** A read by hand: the next frame heard of the scale starts a session (see BleScan's READ_REQUEST). */
+	synchronized void askRead() {
+		readAsked = true;
 	}
 
 	/** null, or a warning when the scale has been silent since a failed connection of ours (see the class). */
@@ -340,6 +392,10 @@ final class S200 {
 					String result = session(device, mine);
 					listener.status("scale: " + result);
 					ok = result.startsWith("read");
+					if (recovery.afterSession(result.startsWith(NO_ANSWER), System.currentTimeMillis(),
+							listener.lastBluetoothRestart())) {
+						listener.restartBluetooth(Recovery.FAILURES + " connections to the scale without an answer");
+					}
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				} finally {
@@ -356,7 +412,19 @@ final class S200 {
 	/** One connection: login with each token in turn until one fits, read the stored weigh-ins. Always closed. */
 	private String session(BluetoothDevice device, List<byte[]> mine) throws InterruptedException {
 		Link link = new Link(listener);
+		listener.scanning(false);
+		try {
+			return connected(device, link, mine);
+		} finally {
+			listener.scanning(true);
+		}
+	}
+
+	private String connected(BluetoothDevice device, Link link, List<byte[]> mine) throws InterruptedException {
 		BluetoothGatt gatt = device.connectGatt(context, false, link, BluetoothDevice.TRANSPORT_LE);
+		if (gatt == null) {
+			return "no connection: connectGatt refused";
+		}
 		link.gatt = gatt;
 		try {
 			link.awaitConnected();
@@ -427,6 +495,8 @@ final class S200 {
 		private byte[] appKey;
 		private byte[] devIv;
 		private byte[] appIv;
+		private volatile int lastStatus = -1;
+		private volatile int lastState = -1;
 		private int outCounter;
 		private int tid;
 		private final Listener listener;
@@ -440,6 +510,9 @@ final class S200 {
 
 		@Override
 		public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+			// Why a connection failed is in these two (connections failed for days with nothing else to go on).
+			lastStatus = status;
+			lastState = newState;
 			state.add(newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS ? 1 : 0);
 		}
 
@@ -473,8 +546,11 @@ final class S200 {
 
 		void awaitConnected() throws ProtocolException, InterruptedException {
 			Integer s = state.poll(CONNECT_MS, TimeUnit.MILLISECONDS);
-			if (s == null || s != 1) {
-				throw new ProtocolException("no connection");
+			if (s == null) {
+				throw new ProtocolException(NO_ANSWER + " in " + CONNECT_MS / 1000 + " s");
+			}
+			if (s != 1) {
+				throw new ProtocolException("no connection: status " + lastStatus + ", state " + lastState);
 			}
 		}
 

@@ -74,15 +74,26 @@ public final class S200Test {
 		check(setRefused.status == 0xfc01, "set refused: status " + setRefused.status);
 
 		// A made-up weigh-in broadcast in the S200's layout (frame control 0x5940, product 0x4C04, counter 1,
-		// object 0x4E16): profile 0, 86.75 kg, scale time 1790000000.
+		// object 0x4E16): profile 0, 72.35 kg, scale time 1790000000.
 		MiBeacon.Beacon b = MiBeacon.beacon(MiBeacon.hex("1416" + "95fe" + "4059" + "044c" + "01" + "164e09" + "00"
-				+ "e3210000" + "803bb16a"));
+				+ "431c0000" + "803bb16a"));
 		check(b != null && b.product == 0x4C04 && b.counter == 1 && b.object(S200.WEIGH_IN) != null,
 				"weigh-in broadcast frame");
 		S200.WeighIn bw = S200.WeighIn.broadcast(b.object(S200.WEIGH_IN));
-		check(bw.weight == 8675 && bw.scaleTime == 1790000000L && bw.time == 1790000000L, "weigh-in broadcast value");
+		check(bw.weight == 7235 && bw.scaleTime == 1790000000L && bw.time == 1790000000L, "weigh-in broadcast value");
 		MiBeacon.Beacon idle = MiBeacon.beacon(MiBeacon.hex("0816" + "95fe" + "1059" + "044c" + "01"));
 		check(idle != null && idle.counter == 1 && idle.object(S200.WEIGH_IN) == null, "beacon without objects");
+
+		// Bluetooth restarts: only after two sessions in a row without an answer, never twice within six hours.
+		Recovery rec = new Recovery();
+		long h = 3600_000L;
+		check(!rec.afterSession(true, 100 * h, 0), "one failure: no restart");
+		check(rec.afterSession(true, 100 * h, 0), "two failures: restart");
+		check(!rec.afterSession(true, 101 * h, 100 * h) && !rec.afterSession(true, 102 * h, 100 * h),
+				"not again within six hours");
+		check(!rec.afterSession(false, 107 * h, 100 * h) && !rec.afterSession(true, 107 * h, 100 * h),
+				"a success resets the count");
+		check(rec.afterSession(true, 107 * h, 100 * h), "after six hours, two failures again: restart");
 
 		List<S200.WeighIn> r = S200.Miot.records("41,1,1,8025,0,1790000000_42,0,0,7260,2,1790000060");
 		check(r.size() == 2 && r.get(0).weight == 8025 && r.get(1).flag == 2 && r.get(1).time == 1790000060,

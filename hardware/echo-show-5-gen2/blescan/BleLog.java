@@ -445,6 +445,9 @@ final class BleLog {
 				+ " AND n.weight = weighins.weight)", new Object[] {S200.PLAUSIBLE_S, offset});
 	}
 
+	/** Two weigh-ins of the same weight this close are one weighing (see scaleState). */
+	static final long SAME_WEIGHING_S = 120;
+
 	/** The scale's battery state from a session, as it reported it. */
 	void scaleBattery(long time, int state) {
 		db.execSQL("INSERT INTO scalebattery VALUES (?, ?)", new Object[] {time, state});
@@ -457,11 +460,18 @@ final class BleLog {
 	JSONObject scaleState(int count) throws JSONException {
 		JSONArray list = new JSONArray();
 		Cursor c = db.rawQuery("SELECT time, weight, (SELECT state FROM scalebattery WHERE time >= w.time ORDER BY time"
-				+ " LIMIT 1) FROM weighins w WHERE weight > 0 ORDER BY time DESC LIMIT ?",
-				new String[] {Integer.toString(count)});
+				+ " LIMIT 1) FROM weighins w WHERE weight > 0 ORDER BY time DESC", null);
 		Integer newest = newestBattery();
+		long keptTime = -1;
+		int keptWeight = -1;
 		try {
-			while (c.moveToNext()) {
+			while (c.moveToNext() && list.length() < count) {
+				// The scale keeps some weigh-ins twice, a fixed time apart (seen: 74 s, 2026-12-15): one weighing.
+				if (c.getInt(1) == keptWeight && keptTime - c.getLong(0) <= SAME_WEIGHING_S) {
+					continue;
+				}
+				keptTime = c.getLong(0);
+				keptWeight = c.getInt(1);
 				Integer state = c.isNull(2) ? newest : Integer.valueOf(c.getInt(2));
 				JSONObject w = new JSONObject().put("time", c.getLong(0)).put("weight", c.getInt(1) / 100.0);
 				if (state != null) {

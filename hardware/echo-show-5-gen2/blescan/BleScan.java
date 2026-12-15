@@ -7,9 +7,11 @@
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.os.ParcelUuid;
 import android.content.Context;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
@@ -68,6 +70,19 @@ public final class BleScan {
 	private static final String SOCKET = "minible";
 	/** Created by install-blescan.sh before it stops the helper: write everything now (init stops with SIGKILL). */
 	private static final File FLUSH_REQUEST = new File("/data/minible/flush");
+	/**
+	 * "scale" (also without the file, the default): only the Xiaomi scale is listened to, logged and shown; "all":
+	 * every device around. Collecting what other people's devices send is opt-in. Set by hand or over MQTT
+	 * (<device topic>/set/blescan), reported at <device topic>/blescan/mode.
+	 */
+	private static final File MODE_FILE = new File("/data/minible/scanmode");
+	private static final ParcelUuid MIBEACON = ParcelUuid.fromString("0000fe95-0000-1000-8000-00805f9b34fb");
+	/** Created by hand (root only): restart Bluetooth the way Recovery does, to try it. */
+	private static final File RESTART_REQUEST = new File("/data/minible/restartbt");
+	/** Its time is when Bluetooth was last restarted for the scale (it outlives the helper, which restarts too). */
+	private static final File BT_RESTARTED = new File("/data/minible/btrestarted");
+	/** Created by hand (root only): read the scale at its next frame, for weigh-ins it did not announce. */
+	private static final File READ_REQUEST = new File("/data/minible/readscale");
 	private static final File DATABASE = new File("/data/minible/ble.db");
 	private static final long CHECK_MS = 5000;
 	/**
@@ -83,6 +98,15 @@ public final class BleScan {
 	private final BleLog log = new BleLog(DATABASE, main);
 	/** MQTT through minitunnel: the scale's newest weigh-ins and battery (see publishScale). */
 	private final Gateway gateway = new Gateway();
+	/** No scan while a scale session runs (setScanning). */
+	private boolean paused;
+	/** Bluetooth is being restarted and the helper will end (restartBluetooth). */
+	private boolean restarting;
+	/** Scale mode (MODE_FILE), and whether the running scan was started for it. */
+	private boolean scaleOnly = readMode();
+	private boolean scanScaleOnly;
+	/** The stuck scale was announced already (see check). */
+	private boolean stuckSaid;
 	private final MiBeacon miBeacon = new MiBeacon();
 	/** The S200 object of a finished weigh-in (after ESPHome's xiaomi_body_scale). */
 	private S200 scale;
@@ -145,8 +169,12 @@ public final class BleScan {
 		// Decrypted here, with the full address the nonce needs, before the address is masked.
 		byte[] plain = miBeacon.decrypt(trim(record.getBytes()), address);
 		MiBeacon.Beacon beacon = MiBeacon.beacon(plain);
-		if (scale != null && beacon != null && S200.isS200(beacon.product)) {
+		boolean isScale = beacon != null && S200.isS200(beacon.product);
+		if (scale != null && isScale) {
 			scale.frame(result.getDevice(), beacon);
+		}
+		if (scaleOnly && !isScale) {
+			return;
 		}
 		String hex = maskedHex(plain, address);
 		int addressType = (address[0] & 0xff) >> 6;
@@ -242,6 +270,26 @@ public final class BleScan {
 			}
 
 			@Override
+			public void scanning(boolean on) {
+				scan.setScanning(on);
+			}
+
+			@Override
+			public long lastBluetoothRestart() {
+				return BT_RESTARTED.lastModified();
+			}
+
+			@Override
+			public void restartBluetooth(final String why) {
+				scan.main.post(new Runnable() {
+					@Override
+					public void run() {
+						scan.restartBluetooth(why);
+					}
+				});
+			}
+
+			@Override
 			public void battery(final int state) {
 				scan.main.post(new Runnable() {
 					@Override
@@ -263,6 +311,18 @@ public final class BleScan {
 			}
 		});
 		scan.publishScale();
+		scan.gateway.publish("blescan/mode", scan.scaleOnly ? "scale" : "all");
+		scan.gateway.subscribe("set/blescan", new Gateway.Listener() {
+			@Override
+			public void message(String topic, final String payload) {
+				scan.main.post(new Runnable() {
+					@Override
+					public void run() {
+						scan.setMode(payload);
+					}
+				});
+			}
+		});
 		scan.gateway.start();
 		scan.listen();
 		scan.check();
@@ -364,8 +424,11 @@ public final class BleScan {
 	 */
 	private void say(int weight) {
 		boolean german = "de".equals(Locale.getDefault().getLanguage());
-		final String text = String.format(german ? Locale.GERMANY : Locale.US, german ? "%.2f Kilogramm" : "%.2f kilograms",
-				weight / 100.0);
+		say(String.format(german ? Locale.GERMANY : Locale.US, german ? "%.2f Kilogramm" : "%.2f kilograms",
+				weight / 100.0));
+	}
+
+	private void say(final String text) {
 		main.postDelayed(new Runnable() {
 			@Override
 			public void run() {
@@ -391,7 +454,6 @@ public final class BleScan {
 		}, 600);
 	}
 
-	/** A scale reading to minible: {"scale": {"w": weight in 0.01 kg, "s": stable, "f": final}}. */
 	/** The scale's 10 newest weigh-ins and its battery, retained on MQTT below the device topic as "scale". */
 	private void publishScale() {
 		try {
@@ -410,6 +472,7 @@ public final class BleScan {
 		}
 	}
 
+	/** A scale reading to minible: {"scale": {"w": weight in 0.01 kg, "s": stable, "f": final}}. */
 	private void scaleReading(int weight, boolean stable, boolean last) {
 		try {
 			JSONObject r = new JSONObject().put("w", weight).put("s", stable).put("f", last);
@@ -477,6 +540,29 @@ public final class BleScan {
 		String stuck = scale.wedged();
 		if (stuck != null) {
 			setStatus(stuck);
+			// Said once: only the status line knew of it, and a stuck scale went unnoticed for a day (2026-12-15).
+			if (!stuckSaid) {
+				stuckSaid = true;
+				boolean german = "de".equals(Locale.getDefault().getLanguage());
+				say(german ? "Die Waage hängt. Bitte die Batterien zehn Sekunden herausnehmen."
+						: "The scale is stuck. Please take its batteries out for ten seconds.");
+			}
+		} else {
+			stuckSaid = false;
+		}
+		if (RESTART_REQUEST.exists()) {
+			if (!RESTART_REQUEST.delete()) {
+				throw new IllegalStateException("cannot remove " + RESTART_REQUEST);
+			}
+			restartBluetooth("asked for by hand");
+		}
+		if (READ_REQUEST.exists()) {
+			if (!READ_REQUEST.delete()) {
+				throw new IllegalStateException("cannot remove " + READ_REQUEST);
+			}
+			if (scale != null) {
+				scale.askRead();
+			}
 		}
 		if (FLUSH_REQUEST.exists()) {
 			log.flushNow();
@@ -497,18 +583,164 @@ public final class BleScan {
 			// Waits for the radio.
 		} else if (SystemClock.elapsedRealtime() < retryAt) {
 			// After a failed start: retrying every few seconds kept the Bluetooth stack in the state that failed.
-		} else if (scanner == null || mode != want || SystemClock.elapsedRealtime() - started > RESTART_MS) {
+		} else if (paused) {
+			// A scale session runs (see setScanning).
+		} else if (scanner == null || mode != want || scanScaleOnly != scaleOnly
+				|| SystemClock.elapsedRealtime() - started > RESTART_MS) {
 			if (scanner != null) {
 				scanner.stopScan(callback);
 			}
 			scanner = adapter.getBluetoothLeScanner();
 			mode = want;
 			callback = newCallback();
-			scanner.startScan(null, new ScanSettings.Builder().setScanMode(want).build(), callback);
+			// In scale mode the stack hands over Xiaomi frames only; which of them are the scale's, result() decides.
+			List<ScanFilter> filters = scaleOnly
+					? java.util.Collections.singletonList(new ScanFilter.Builder().setServiceData(MIBEACON, new byte[0])
+							.build())
+					: null;
+			scanScaleOnly = scaleOnly;
+			scanner.startScan(filters, new ScanSettings.Builder().setScanMode(want).build(), callback);
 			started = SystemClock.elapsedRealtime();
-			setStatus(clients.isEmpty() ? "scanning (background)" : "scanning");
+			setStatus((clients.isEmpty() ? "scanning (background)" : "scanning") + (scaleOnly ? ", scale only" : ""));
 		}
 		main.postDelayed(checker, CHECK_MS);
+	}
+
+	private static boolean readMode() {
+		if (!MODE_FILE.exists()) {
+			return true;
+		}
+		try {
+			// Not java.nio.file: Android has it from API 26 on, this runs on 25.
+			byte[] b = new byte[(int) MODE_FILE.length()];
+			int n;
+			try (java.io.FileInputStream in = new java.io.FileInputStream(MODE_FILE)) {
+				n = in.read(b);
+			}
+			String m = new String(b, 0, Math.max(n, 0), StandardCharsets.UTF_8).trim();
+			if (!m.equals("scale") && !m.equals("all")) {
+				throw new IllegalStateException(MODE_FILE + ": \"" + m + "\" is neither scale nor all");
+			}
+			return m.equals("scale");
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Switches the mode (from MQTT): kept in MODE_FILE, reported, the scan restarted by check(). */
+	private void setMode(String m) {
+		m = m.trim();
+		if (m.isEmpty()) {
+			// A cleared retained message.
+			return;
+		}
+		if (!m.equals("scale") && !m.equals("all")) {
+			android.util.Log.w("blescan", "set/blescan: \"" + m + "\" is neither scale nor all, ignored");
+			return;
+		}
+		try (java.io.FileOutputStream out = new java.io.FileOutputStream(MODE_FILE)) {
+			out.write((m + "\n").getBytes(StandardCharsets.UTF_8));
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		scaleOnly = m.equals("scale");
+		gateway.publish("blescan/mode", m);
+	}
+
+	/**
+	 * Restarts Android's Bluetooth process (see Recovery), then this helper: a scan started before keeps hearing
+	 * nothing from the new process (seen 2026-12-15), and init starts the helper again with a fresh one. The log is
+	 * written first; the time is kept in BT_RESTARTED. Runs once: the helper ends with it.
+	 */
+	private void restartBluetooth(final String why) {
+		if (restarting) {
+			return;
+		}
+		restarting = true;
+		setStatus("restarting Bluetooth: " + why);
+		log.flushNow();
+		try {
+			new java.io.FileOutputStream(BT_RESTARTED).close();
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		if (!BT_RESTARTED.setLastModified(System.currentTimeMillis())) {
+			throw new IllegalStateException("cannot stamp " + BT_RESTARTED);
+		}
+		Thread t = new Thread("restart-bluetooth") {
+			@Override
+			public void run() {
+				String old = pidOf("com.android.bluetooth");
+				if (old.isEmpty()) {
+					throw new IllegalStateException("no Bluetooth process to restart");
+				}
+				exec("kill", old);
+				// Android starts the process again by itself; the new helper must not come before it.
+				String now = "";
+				for (int i = 0; i < 30 && (now.isEmpty() || now.equals(old)); i++) {
+					try {
+						Thread.sleep(1000);
+					} catch (InterruptedException e) {
+						return;
+					}
+					now = pidOf("com.android.bluetooth");
+				}
+				android.util.Log.w("blescan", "Bluetooth restarted (" + why + "), process " + old + " -> "
+						+ (now.isEmpty() ? "none yet" : now) + "; helper ends, init starts it again");
+				System.exit(0);
+			}
+		};
+		t.setDaemon(true);
+		t.start();
+	}
+
+	private static String pidOf(String name) {
+		return exec("pidof", name).trim();
+	}
+
+	/** Runs a command, returns what it printed. */
+	private static String exec(String... command) {
+		try {
+			Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+			java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+			byte[] buffer = new byte[256];
+			for (int n; (n = p.getInputStream().read(buffer)) > 0;) {
+				out.write(buffer, 0, n);
+			}
+			p.waitFor();
+			return out.toString("UTF-8");
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return "";
+		}
+	}
+
+	/**
+	 * Stops the scan while a scale session connects and talks, and lets check() start it again after: Android 7's
+	 * stack gave no answer at all to connection attempts made during a scan (2026-12-15). Waits until done.
+	 */
+	void setScanning(final boolean on) {
+		final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+		main.post(new Runnable() {
+			@Override
+			public void run() {
+				paused = !on;
+				if (paused && scanner != null) {
+					scanner.stopScan(callback);
+					scanner = null;
+				}
+				done.countDown();
+			}
+		});
+		try {
+			if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+				throw new IllegalStateException("main thread did not pause the scan");
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private void setStatus(String s) {

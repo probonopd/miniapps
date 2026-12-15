@@ -11,7 +11,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 # S200 needs Android's classes only to compile: the stubs that build.sh uses.
 stubs=$here/../../../minible/build/libs/android-all-11-robolectric-6757853.jar
-javac -Werror -Xlint:all,-options,-classfile --release 11 -cp "$stubs" -d "$out" "$here/MiBeacon.java" "$here/S200.java" \
+javac -Werror -Xlint:all,-options,-classfile --release 11 -cp "$stubs" -d "$out" "$here/MiBeacon.java" "$here/S200.java" "$here/Recovery.java" \
 	"$here/test/MiBeaconTest.java" "$here/test/S200Test.java"
 java -cp "$out" MiBeaconTest
 java -cp "$out:$stubs" S200Test

@@ -38,7 +38,7 @@ Plaintext objects: `<object id le16> <length u8> <value>`.
 | Object | Value | Meaning |
 |---|---|---|
 | 0x4E16 | 9 bytes: `<profile u8> <weight u32le, kg*100> <time u32le, Unix seconds>` | weigh-in. Plausible weight 1.00..300.00 kg |
-| 0x6623 | 1 byte | status, roughly every 50 minutes |
+| 0x6623 | 1 byte | status, in bursts every few hours (**seen**: a 0x5B10 frame, then 0x5950 frames with this object, the frame counter going up with each) |
 
 **Seen**: the scale advertises all the time (frame control 0x5910, no objects). A finished weigh-in shows as:
 
@@ -46,7 +46,7 @@ Plaintext objects: `<object id le16> <length u8> <value>`.
 2. the frame counter going up by one, in every frame from then on
 3. frames with control 0x5B10 for a few minutes
 
-Nothing comes before the measurement is finished. On our receiver the weigh-in broadcast was missed for three weigh-ins one morning and received later the same day; the counter change also shows in the frames after it, which is why our client triggers on the counter.
+Nothing comes before the measurement is finished. What reliably follows a weigh-in (**seen**) is the scale asking for a connection: frames with the solicited bit (frame control 0x0200, i.e. 0x5B10) for minutes. Before each status burst it asks for some seconds as well, and the status frames (0x6623) follow. The frame counter alone does not mark a weigh-in: it also goes up in the status bursts (0x6623), during which the scale takes no connection (**seen**: every session started by one failed, and one left the scale stuck). On our receiver the weigh-in broadcast was missed for three weigh-ins one morning and received later the same day; such a weigh-in stays on the scale and is read at the next session.
 
 ## 2. GATT
 
@@ -380,7 +380,7 @@ The scale is write-only for users; the user list lives with the client (in the o
 | Step | Ours | Why |
 |---|---|---|
 | Announce | at once from a new weigh-in broadcast (weight and scale time), without connecting | the earliest the final weight is known; the ~24 repeats are recognized by their identical content |
-| Trigger | one session per new frame counter value; a counter change carried by the periodic status object (0x6623) does not count | one session per weigh-in, no timers or limits; status wake-ups are when connections wedged the reference's scale |
+| Trigger | the scale asking for a connection (frame control bit 0x0200, frames 0x5B10) for 20 s without a status frame (0x6623) following, or a new weigh-in broadcast (0x4E16); one session per period of asking | after a weigh-in the scale asks for minutes, before a status burst only seconds; the weigh-in broadcast came once in two weeks (**seen**); the frame counter also changes in status bursts, when connections fail and can leave the scale stuck (**seen**) |
 | Safeguards | no session in the first 60 s after Bluetooth starts (it waits for the next frame); after a failed session, none until the next weigh-in | a connection into Bluetooth's own start once crashed it |
 | Session | hello, 6.1 and the 6.1 events, set 2.2 (clock), get 7.6 (battery), then disconnect, waiting for the disconnect before closing | closing at once left the link up, reconnected by the stack and keeping the scale awake |
 | Writes | only the clock (2.2); none of 7.1, 4.x, 6.2, 8.1 | the user list and the stored weigh-ins stay as they are |
@@ -396,5 +396,5 @@ One client at a time: whoever sends 6.2 deletes the stored weigh-ins for everyon
 - Does 7.1 replace or merge the user list?
 - Does the scale delete records on 6.2 by itself?
 - How close to the base weight must a weight be to match a user?
-- Does the frame counter also go up for the periodic status (0x6623)? Our client assumes it might and does not connect then.
+- Why does the scale take no connection during a status burst, and what exactly leaves it stuck after a failed attempt?
 - What does the 5.3 parameter 1 (mode) contain?

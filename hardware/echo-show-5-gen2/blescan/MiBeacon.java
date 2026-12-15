@@ -198,11 +198,13 @@ final class MiBeacon {
 	 */
 	/** The plaintext MiBeacon frame of an advertisement: product, frame counter, objects. */
 	static final class Beacon {
+		final int control;
 		final int product;
 		final int counter;
 		private final java.util.Map<Integer, byte[]> objects = new java.util.HashMap<>();
 
-		Beacon(int product, int counter) {
+		Beacon(int control, int product, int counter) {
+			this.control = control;
 			this.product = product;
 			this.counter = counter;
 		}
@@ -224,7 +226,7 @@ final class MiBeacon {
 			if ((adv[i + 1] & 0xff) == 0x16 && len >= 8 && (adv[i + 2] & 0xff) == 0x95 && (adv[i + 3] & 0xff) == 0xFE) {
 				byte[] f = Arrays.copyOfRange(adv, i + 4, i + 1 + len);
 				int control = (f[0] & 0xff) | (f[1] & 0xff) << 8;
-				Beacon b = new Beacon((f[2] & 0xff) | (f[3] & 0xff) << 8, f[4] & 0xff);
+				Beacon b = new Beacon(control, (f[2] & 0xff) | (f[3] & 0xff) << 8, f[4] & 0xff);
 				if ((control & 0x08) != 0 || (control & 0x40) == 0) {
 					return b;
 				}

@@ -126,6 +126,8 @@ minutes; the app counts them as not listened (THEORY.md, coverage), so they neve
 | `seen(minute, key, address, type, n, rssi_min, rssi_max, rssi_sum)` | per device and minute | who was here when, how strongly |
 | `payload(key, address, hex, first, last, n, rssi_max)` | per distinct advertisement and run | every value that was sent, even once; a run ends after 5 minutes of silence |
 | `status(time, status)` | per change | when the radio was off, to tell "not seen" from "not listening" |
+| `weighins(scale_time, time, member, user_type, weight, flag)` | per weigh-in the scale stored | the weight history (section 11); never pruned |
+| `scalebattery(time, state)` | per scale session | the scale's battery state (0 ok, 1 low, 2 very low); never pruned |
 
 Repeats between the first and the last advertisement of a run cost nothing; the end of a run shows when a device
 stopped sending it or left.
@@ -399,7 +401,103 @@ Two cautions:
 - Restarts of Bluetooth (by `passive-ble.sh`, a reboot, switching the radio) leave gaps of half a minute or more
   for every device.
 
-## 10. Open points
+## 10. Running for years without maintenance
+
+What grows, and where it stops:
+
+| What | Limit |
+|---|---|
+| `seen`, `payload`, `status` in `ble.db` | 7 days, pruned once an hour; SQLite reuses the freed pages, so the file stays at its size after a week (24 MB on 2026-12-15) |
+| `weighins`, `scalebattery` in `ble.db` | kept for good: a few rows a day, some kilobytes a year |
+| `ble.db-wal` | checkpointed by SQLite (about 0.5 MB) |
+| `/data/minitunnel/tunnel.log` | 512 KB, then it becomes `tunnel.log.1` (one old file kept) |
+| logcat | Android's ring buffer |
+
+What heals itself:
+
+- the helper (`blescan`), minitunnel: init restarts them when they end;
+- scan failures ("scan failed 2" at a scan restart): retried after 60 s;
+- Android's Bluetooth stack stuck on the scale: restarted automatically (section 11.4);
+- a stuck scale: the Echo says so once; only taking out its batteries helps (section 11.4).
+
+## 11. The Xiaomi S200 scale
+
+The helper reads the weigh-ins of a Xiaomi Body Composition Scale S200 over a short connection, announces the
+weight with a beep and speech, keeps them in `weighins`, and publishes them over MQTT. The protocol is in
+[S200-PROTOCOL.md](S200-PROTOCOL.md); the code is `blescan/S200.java` (sessions), `blescan/MiBeacon.java`
+(broadcasts), `blescan/Recovery.java` (Bluetooth restarts). Its BLE key and login token come from minible's
+settings and are kept in `/data/minible/keys` and `/data/minible/tokens` (root only), never in the repository.
+
+### 11.1 When it connects
+
+Only on an event, never on a timer, one session at a time:
+
+- after a weigh-in the scale asks for a connection: its frames carry the "solicited" bit (frame control 0x0200,
+  frames 0x5B10) for minutes. A session starts once it has asked for 20 s without a status frame (object 0x6623):
+  before each status burst (every few hours) it asks for some seconds too, and then it takes no connection;
+- a weigh-in broadcast (object 0x4E16, with the weight) starts one too, and is announced at once. The scale sent
+  one only once in two weeks, so it cannot be the only trigger;
+- by hand: `touch /data/minible/readscale` reads the scale at its next frame (it is quiet for minutes after a
+  session; the request waits).
+
+Not on the frame counter: it goes up in status bursts as well. That trigger connected during status bursts, every
+such session failed, and one left the scale stuck (2026-12-15).
+
+### 11.2 A session
+
+Scanning pauses, the helper connects, logs in with the token, reads every stored weigh-in (6.1), sets the scale's
+clock (property 2.2), reads the battery state (7.6), disconnects and waits for the disconnect before it closes the
+connection (closing at once left the link up and kept the scale awake). Then scanning goes on. A session takes
+about 4 s. Nothing on the scale is deleted or changed except its clock. The result is in the status line
+(`status` table, minible's header), e.g. `scale: read 12 stored weigh-ins, clock set, battery ok`.
+
+The scale keeps some weigh-ins twice, a fixed time apart (74 s on 2026-12-15): two of the same weight within
+2 minutes count as one weighing in MQTT and in minible (the table keeps both).
+
+### 11.3 MQTT
+
+Through minitunnel's gateway (no connection of its own): `<device topic>/scale`, retained, after each new weigh-in
+or battery reading and after every reconnect:
+
+```json
+{"battery": "ok", "weighins": [{"time": 1790000000, "weight": 72.35, "battery": "ok"}, ...]}
+```
+
+The 10 newest weighings, newest first, `time` in Unix seconds, `weight` in kg; each with the battery state of the
+session that read it. On the Echo itself it can be read without the broker login through the gateway (a root
+client on `@minitunnel-mqtt` that subscribes to the topic).
+
+### 11.4 When it does not work
+
+| Symptom | Cause | What happens |
+|---|---|---|
+| status `scale silent since a failed connection at HH:MM: possibly stuck` | the scale's Bluetooth hangs after a failed connection (seen 2026-12-15, 11 h) | the Echo says once: "Die Waage hängt. Bitte die Batterien zehn Sekunden herausnehmen." Take the batteries out for 10 s; the scale keeps its weigh-ins |
+| status `scale: no connection: no answer from the stack in 20 s` | Android's Bluetooth stack gives no answer at all to connection attempts to the scale (seen 2026-12-13 to 12-15, every attempt) | after 2 such sessions in a row the helper restarts Android's Bluetooth process and then itself (`Recovery`), at most once in 6 hours; init starts the helper again and it connects only 60 s later |
+| status `scale: no connection: status N, state M` | the stack answered with an error | logged; the next weigh-in tries again |
+| weigh-ins missing in MQTT | no session since | `touch /data/minible/readscale` |
+
+The Bluetooth restart by hand: `touch /data/minible/restartbt` (the same path as the automatic one; the time of the
+last restart is that of `/data/minible/btrestarted`). Tested on 2026-12-15: the Bluetooth process and the helper
+came back within 10 s, minitunnel's gateway had the helper again 3 s later, scanning resumed.
+
+Why the helper restarts itself too: a scan started before the Bluetooth process was replaced hears nothing from the
+new one (seen 2026-12-15).
+
+### 11.5 Scale only (the default), or all devices
+
+By default the helper listens to the scale alone: the stack hands over Xiaomi frames only (a scan filter on service
+data 0xFE95), and the helper drops every frame that is not the scale's before it is logged or sent to minible.
+minible then shows the scale and nothing else. Collecting what all the devices around send (other people's phones
+and watches among them) has to be switched on: mode `all`. When it is switched off again, the log of other devices
+ages out within its 7 days.
+
+- by hand: `echo all > /data/minible/scanmode` (or `scale`, the same as no file), then restart the helper
+  (`stop blescan; start blescan`);
+- over MQTT: publish `scale` or `all` to `<device topic>/set/blescan` (retained, so that it holds after restarts as
+  well); the helper keeps it in `/data/minible/scanmode` and switches at once;
+- the mode in force: `<device topic>/blescan/mode` (retained), and in the status line ("..., scale only").
+
+## 12. Open points
 
 - One Xiaomi device (MiBeacon, product 0x59FF, strong signal, so probably inside) sends encrypted values. Reading
   them needs its bindkey (from the Xiaomi cloud); MiBeacon v5 is AES-CCM with that key.
