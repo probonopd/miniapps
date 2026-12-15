@@ -118,6 +118,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	// Ends the TV with one touch: always on the radio and with the channel list, for a few seconds after a touch on
 	// the picture (it would cover the picture otherwise). Not on a TV set: see showPower.
 	private PowerButton power;
+	// Beside the power button whenever it is there on the TV: to the radio, as the radio's TV button goes back.
+	private RadioSwitchButton toRadio;
 	private static final int POWER_MS = 5000;
 	private static final int HOLD_TOUCH_MS = 3000;
 	// Set when a touch held for HOLD_TOUCH_MS did its thing (a heart): its release does nothing more.
@@ -316,6 +318,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		power = new PowerButton(this);
 		root.addView(power, new FrameLayout.LayoutParams(PowerButton.width(screenHeight), PowerButton.height(screenHeight),
 				Gravity.TOP | Gravity.END));
+		toRadio = new RadioSwitchButton(this);
+		FrameLayout.LayoutParams toRadioLayout = new FrameLayout.LayoutParams(PowerButton.width(screenHeight),
+				PowerButton.height(screenHeight), Gravity.TOP | Gravity.END);
+		toRadioLayout.rightMargin = PowerButton.width(screenHeight);
+		root.addView(toRadio, toRadioLayout);
 		call = new VideoCall(this, root, this);
 		root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fit());
 		setContentView(root);
@@ -557,6 +564,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				powerOff();
 				return true;
 			}
+			if (!moved && toRadio.getVisibility() == View.VISIBLE && e.getX() >= toRadio.getLeft()
+					&& e.getX() < toRadio.getRight() && e.getY() < toRadio.getBottom()) {
+				toRadio();
+				return true;
+			}
 			if (list.isOpen()) {
 				touchList(e.getX(), e.getY(), moved);
 				return true;
@@ -610,11 +622,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (Playlist.tvDevice()) return;
 		power.removeCallbacks(hidePower);
 		power.setVisibility(View.VISIBLE);
+		toRadio.setVisibility(radioOn() ? View.GONE : View.VISIBLE);
 		if (ms > 0) power.postDelayed(hidePower, ms);
 	}
 
 	private final Runnable hidePower = () -> {
 		if (!radioOn() && !list.isOpen()) power.setVisibility(View.GONE);
+		if (power.getVisibility() != View.VISIBLE) toRadio.setVisibility(View.GONE);
 	};
 
 	/**
@@ -668,6 +682,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			notices.removeCallbacksAndMessages(null);
 			setBackdrop(Backdrop.BLACK);
 			power.setVisibility(View.GONE);
+			toRadio.setVisibility(View.GONE);
 			darken();
 			break;
 		case PLAYING:
@@ -1397,6 +1412,12 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	/** The radio's TV button: the TV channel watched before the radio, else the first stream of the playlist. */
+	/** The RADIO button: the radio channel, which every playlist has. */
+	private void toRadio() {
+		closeList();
+		channelTo(playlist.urls.indexOf(Playlist.RADIO));
+	}
+
 	private void backToTv() {
 		int index = playlist.names.indexOf(prefs.getString("tv_name", null));
 		for (int i = 0; index < 0 && i < playlist.urls.size(); i++) {

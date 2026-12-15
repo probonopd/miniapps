@@ -46,7 +46,8 @@ final class RadioView extends View {
 
 	private static final int LOGOS = 12, LOGO_ROWS = 2, LOGO_COLS = 6, STATION_ROWS = 4;
 	private static final int LINKS = 6, LINK_ROWS = 3, LINK_COLS = 2;
-	private static final int ACCENT = 0xFF2F7BEA, BUTTON = 0xFF24344D, DIMMED = 0xFF1A1A1A;
+	static final int ACCENT = 0xFF2F7BEA;
+	private static final int BUTTON = 0xFF24344D, DIMMED = 0xFF1A1A1A;
 	// The settings: a number with minus and plus, or on and off; three to a screen.
 	private static final String[] SETTING_KEYS = { "volume", "bass", "treble", "speak_channel", "clock" };
 	// All five on a TV set, whose remote has no page buttons to press; three to a screen on a touch screen.
