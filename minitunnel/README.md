@@ -15,10 +15,17 @@ minitunnel NAME forward                        keep one tunnel open for several 
 minitunnel NAME self-update BINARY             replace minitunnel on the device, through the tunnel
 ```
 
+## Install on the PC
+
+Take `minitunnel-VERSION-OS-ARCH` from the [releases](https://github.com/probonopd/miniapps/releases) (`uname -sm`
+tells which one; `x86_64` is `amd64`, `aarch64` is `arm64`, `armv7l` is `arm`), make it executable and put it in the
+`PATH` as `minitunnel`. It needs `adb`.
+
 ## Build
 
 ```
 make            # build/minitunnel (PC), build/minitunnel-armv7 and -arm64 (devices); static, no cgo
+make pc         # dist/minitunnel-OS-ARCH for Linux, FreeBSD and OpenBSD, as in the releases
 make test       # unit tests and an end-to-end test through minicall's local test broker
 ```
 
@@ -38,6 +45,28 @@ projectors): `magisk/install.sh SERIAL` installs a Magisk module instead, whose 
 uid 2970 (`serve --uid 2970 --gids 2970,3003`) and restarts it when it ends; reboot once, then `minitunnel provision`
 as above (it uses `su` when adb is not root). `self-update` does not work there yet: install a new version with
 `magisk/install.sh` over the home LAN, or push it through a tunnel and reboot.
+
+A device without root (Android 11 or newer, e.g. a Google TV): the app in `android/` runs minitunnel as an ordinary
+app and leads the tunnels to Wireless debugging instead of port 5555. It turns Wireless debugging on at every boot and
+WLAN connection, because Android turns it off each time, and follows its port, a new one each time. Pair the PC with
+the device first (Developer options, Wireless debugging), and allow debugging on that WLAN permanently. Then:
+
+```
+sh android/build.sh
+adb install -r android/minitunnel.apk
+adb shell pm grant org.minitunnel android.permission.WRITE_SECURE_SETTINGS
+adb shell am start-foreground-service -n org.minitunnel/.TunnelService     # once, or reboot
+minitunnel provision NAME --serial ADDRESS:PORT --app --broker-from OTHER --topic TOPIC
+```
+
+`--broker-from` takes the broker login of a device already pinned on this PC; `TOPIC` must be the new device's own.
+What differs: the shell is adb's `shell` user, not root; the PC's adb key must be paired with the device, a second
+factor besides the owner key; with Ethernet plugged in, WLAN must
+stay switched on with a saved network in reach (Android runs Wireless debugging only while on a WLAN; the app asks
+Android to join one, and the tunnels still use Ethernet); switched off by hand, Wireless debugging comes back when a
+tunnel needs it; `self-update` does not work, install the new APK instead. The off switch is
+`adb shell am force-stop org.minitunnel` (until the app is started again; it does not start at boot then) or
+uninstalling it. Its log: `logcat -s minitunnel`.
 
 Off switch on the device: `touch /data/minitunnel/disabled`. Revoking a PC: remove its line from
 `/data/minitunnel/authorized_keys` (a running tunnel of that key closes within a minute).

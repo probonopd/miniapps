@@ -1,5 +1,6 @@
 # minicall settings. Copy this file to /sdcard/minicall.conf on the device and start the app (or reboot):
 # the app takes it into its private storage and deletes it from the card, because it holds passwords.
+# It replaces all settings. /sdcard/minicall-add.conf only adds its contact=, tv= and babyphone-key= lines to them.
 
 # The name shown to the other side.
 display-name=Wohnzimmer

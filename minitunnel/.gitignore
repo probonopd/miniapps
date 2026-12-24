@@ -1,3 +1,4 @@
 build/
+dist/
 # The locally built binary (go build output named after the package directory).
 /minitunnel

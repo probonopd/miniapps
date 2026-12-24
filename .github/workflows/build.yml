@@ -137,6 +137,14 @@ jobs:
         with:
           name: minitunnel
           path: minitunnel/build/minitunnel*
+          if-no-files-found: error
+      # The PC's end for the release: one static binary per OS and processor, like miniha.
+      - run: make pc
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minitunnel-binaries
+          path: minitunnel/dist
+          if-no-files-found: error
 
   apks:
     needs: [minicall-helper, minisshd-native, minitunnel]
@@ -194,6 +202,7 @@ jobs:
           done
           mkdir -p minitunnel/build
           install -m 755 artifacts/minitunnel/minitunnel* minitunnel/build/
+      - run: minicall/tests/settings-test.sh
       # Unsigned: the build (Maven jars, apktool, D8, compilers) never sees the key; "release" signs.
       - name: Build
         id: version
@@ -234,7 +243,7 @@ jobs:
   # key, and minicall trusts minitv by it) and publishes. Only here, only from main: the key is a secret of the
   # environment "release", which nothing else may use. This job runs nothing but our sign.py.
   release:
-    needs: [apks, miniha]
+    needs: [apks, miniha, minitunnel]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: release
@@ -258,6 +267,10 @@ jobs:
         with:
           name: miniha-binaries
           path: miniha-bin
+      - uses: actions/download-artifact@v8
+        with:
+          name: minitunnel-binaries
+          path: minitunnel-bin
       - name: Sign
         env:
           SIGNING_KEY: ${{ secrets.MINIAPPS_SIGNING_KEY }}
@@ -279,6 +292,8 @@ jobs:
           # The tag first, by git, then the release on it: the releases API refused to create the tag itself.
           git tag "v$VERSION" "$GITHUB_SHA"
           git push origin "v$VERSION"
-          for f in miniha-bin/miniha-*; do mv "$f" "dist/$(basename "$f" | sed "s/^miniha-/miniha-$VERSION-/")"; done
+          for app in miniha minitunnel; do
+            for f in "$app-bin/$app"-*; do mv "$f" "dist/$(basename "$f" | sed "s/^$app-/$app-$VERSION-/")"; done
+          done
           gh release create "v$VERSION" dist/* --verify-tag --title "miniapps $VERSION" --notes \
-            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam and minible run on all. miniha comes as a static binary per OS and processor (miniha-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
+            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam and minible run on all. miniha and minitunnel (the PC's end) come as static binaries per OS and processor (<app>-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."

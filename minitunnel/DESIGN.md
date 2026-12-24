@@ -98,7 +98,8 @@ when the signaling itself is authenticated.
   acknowledgments for reliability. The broker sees only sizes and timing. Relay mode is used only when asked for
   (`--relay` on the PC, after a direct connection failed), never by itself: it counts against the broker's
   traffic allowance.
-- **Only adb**: the device end connects the channel to `127.0.0.1:5555` and nothing else. It is not a general
+- **Only adb**: the device end connects the channel to `127.0.0.1:5555` (in the app for devices without root: to the
+  port of Wireless debugging, on loopback too) and nothing else. It is not a general
   proxy: no other ports, no other hosts, so a tunnel can never be used to reach the relatives' network.
 
 ### 4. Least privilege on the device

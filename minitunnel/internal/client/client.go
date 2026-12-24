@@ -124,6 +124,11 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 	if err != nil {
 		return nil, fmt.Errorf("broker: %w", err)
 	}
+	if !cl.Connected() {
+		// Connect goes on trying in the background, for the device's service; here someone waits for an answer.
+		cl.Close()
+		return nil, fmt.Errorf("this PC cannot reach the broker %s: check its network and name resolution", d.Broker.Host)
+	}
 	t := &Tunnel{client: cl}
 	ok := false
 	defer func() {

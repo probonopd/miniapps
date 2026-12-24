@@ -119,6 +119,21 @@ func CheckLocal(serial string) error {
 	return nil
 }
 
+// addKey puts the owner's key into the text of authorized_keys. The keys already there stay; a text that does not
+// parse is not built upon.
+func addKey(text string, owner ed25519.PublicKey, comment string) (string, error) {
+	if text != "" {
+		if _, err := keys.ParseAuthorized(text); err != nil {
+			return "", fmt.Errorf("%s: %v (fix or remove it first)", device.AuthorizedFile, err)
+		}
+		text += "\n"
+	}
+	if !strings.Contains(text, keys.Encode(owner)) {
+		text += "ed25519 " + keys.Encode(owner) + " " + strings.ReplaceAll(comment, "\n", " ") + "\n"
+	}
+	return text, nil
+}
+
 // Provision sets the device up and pins it as name.
 func Provision(name, serial string, owner ed25519.PublicKey, comment string, stun []string) (client.Device, error) {
 	var d client.Device
@@ -167,15 +182,8 @@ func Provision(name, serial string, owner ed25519.PublicKey, comment string, stu
 	if err != nil {
 		return d, err
 	}
-	// The keys already there stay; a file that does not parse is not built upon.
-	if text != "" {
-		if _, err := keys.ParseAuthorized(text); err != nil {
-			return d, fmt.Errorf("%s: %s: %v (fix or remove it first)", serial, device.AuthorizedFile, err)
-		}
-		text += "\n"
-	}
-	if !strings.Contains(text, keys.Encode(owner)) {
-		text += "ed25519 " + keys.Encode(owner) + " " + strings.ReplaceAll(comment, "\n", " ") + "\n"
+	if text, err = addKey(text, owner, comment); err != nil {
+		return d, fmt.Errorf("%s: %w", serial, err)
 	}
 	if err := a.write(Dir+"/"+device.AuthorizedFile, []byte(text)); err != nil {
 		return d, err
