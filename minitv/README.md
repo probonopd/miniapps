@@ -49,6 +49,7 @@ On Google TV the command reports success but Home still opens Google's launcher,
 | Channel list | OK (short press) |
 | Channel up | Channel up, Up, Page up |
 | Channel down | Channel down, Down, Page down |
+| Channel by number | Number keys (see "Channel numbers"): the number and the channel's name appear at the top. It is tuned at once when no channel has a longer number that begins like this, else after 2 s without another digit, or with OK. Back cancels. A number no channel has does nothing. |
 | Video call of the family room | Green color key (only when the setting `jitsi_room` is set; see "Video calls") |
 | Channel down / up with a mouse or touch screen | Click or tap the left third of the screen (down) or the right third (up); the middle third opens the channel list, as the Menu key does. In the open list a drag up or down moves through it, a tap on a channel tunes it and a tap beside the list closes it. A press that moves more than 48 px is not a click. Nothing happens while a message is shown or in a video call. |
 | Volume up / down | Right / Left (system music volume, no on-screen display). The Volume keys themselves are handled by the system before the app sees them, so the system's own volume bar appears. |
@@ -286,7 +287,7 @@ message, from any source, replaces the active one completely (its screen, its vo
 
 The number of a channel is its position among the visible channels of the playlist, 0 is HDMI. `make-playlist.py`
 puts ARD first (1), ZDF second (2) and SWR BW third (3), then the others in their order (`FIRST` in the script). The
-number is shown in the header, and is what the MQTT topic `set/channel` and the Home Assistant channel list use
+number is shown in the header, is what the number keys of the remote choose, and is what the MQTT topic `set/channel` and the Home Assistant channel list use
 (by name there). Hidden channels have no number.
 
 ## Channel 0: HDMI

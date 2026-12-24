@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host tests of the voice matching, the spoken station names and the radio directory. Usage: sh test.sh
+# Host tests of the voice matching, the spoken station names, the number keys and the radio directory. Usage: sh test.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
@@ -8,6 +8,8 @@ javac -encoding UTF-8 -d "$out" "$here/java/org/minitv/ChannelMatcher.java" "$he
 java -cp "$out" org.minitv.ChannelMatcherTest
 javac -encoding UTF-8 -d "$out" "$here/java/org/minitv/SpokenName.java" "$here/test/SpokenNameTest.java"
 java -cp "$out" org.minitv.SpokenNameTest
+javac -encoding UTF-8 -d "$out" "$here/java/org/minitv/NumberEntry.java" "$here/test/NumberEntryTest.java"
+java -cp "$out" org.minitv.NumberEntryTest
 # Radio needs org.json and the Android classes it names: the Android jar of the build (sh build.sh fetches it).
 android=$here/build/libs/android-all-11-robolectric-6757853.jar
 javac -encoding UTF-8 -cp "$android" -d "$out" "$here/java/org/minitv/Radio.java" "$here/test/RadioTest.java"
