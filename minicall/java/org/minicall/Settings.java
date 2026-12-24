@@ -13,11 +13,8 @@ import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -27,11 +24,13 @@ import java.util.Locale;
 
 /**
  * minicall.conf: key=value lines, # starts a comment. Copied to /sdcard/minicall.conf, it replaces the app's private
- * copy at the next start and is deleted from the card, because it can hold the SIP password.
+ * copy at the next start and is deleted from the card, because it can hold the SIP password. /sdcard/minicall-add.conf
+ * instead adds its contacts to the private copy.
  */
 final class Settings {
 	private static final String TAG = "minicall";
 	static final String CARD_FILE = "/sdcard/minicall.conf";
+	private static final String ADD_FILE = "/sdcard/minicall-add.conf";
 
 	static final class Contact {
 		final String name;
@@ -308,30 +307,30 @@ final class Settings {
 			byte[] data = readAll(card);
 			// Parse first: a broken file must not replace a working one.
 			parse(data, telephony(ctx));
-			try (OutputStream out = new FileOutputStream(priv)) {
-				out.write(data);
-			}
+			SettingsFile.write(priv, data);
 			if (!card.delete()) Log.w(TAG, "could not delete " + card);
 			Log.i(TAG, "settings taken from " + card);
 		}
 		if (!priv.isFile()) throw new IOException("no settings: copy minicall.conf to " + CARD_FILE);
+		File add = new File(ADD_FILE);
+		if (add.isFile()) {
+			byte[] data;
+			try {
+				data = SettingsFile.add(readAll(priv), readAll(add));
+				parse(data, telephony(ctx));
+			} catch (IOException e) {
+				throw new IOException(add + ": " + e.getMessage(), e);
+			}
+			SettingsFile.write(priv, data);
+			if (!add.delete()) Log.w(TAG, "could not delete " + add);
+			Log.i(TAG, "contacts added from " + add);
+		}
 		return parse(readAll(priv), telephony(ctx));
 	}
 
 	private static Settings parse(byte[] data, boolean telephony) throws IOException {
-		List<String[]> kv = new ArrayList<>();
-		int n = 0;
-		for (String line : new String(data, StandardCharsets.UTF_8).split("\n")) {
-			n++;
-			// A comment after a value needs a space before its #, so that a password may contain one.
-			String l = line.split("\\s+#", 2)[0].trim();
-			if (l.isEmpty() || l.startsWith("#")) continue;
-			int eq = l.indexOf('=');
-			if (eq <= 0) throw new IOException("line " + n + ": key=value expected");
-			kv.add(new String[] {l.substring(0, eq).trim(), l.substring(eq + 1).trim()});
-		}
 		try {
-			return new Settings(kv, telephony);
+			return new Settings(SettingsFile.lines(data), telephony);
 		} catch (NumberFormatException e) {
 			throw new IOException("bad number: " + e.getMessage());
 		}

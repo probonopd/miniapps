@@ -202,6 +202,7 @@ jobs:
           done
           mkdir -p minitunnel/build
           install -m 755 artifacts/minitunnel/minitunnel* minitunnel/build/
+      - run: minicall/tests/settings-test.sh
       # Unsigned: the build (Maven jars, apktool, D8, compilers) never sees the key; "release" signs.
       - name: Build
         id: version

@@ -27,6 +27,9 @@ RxJava (Apache-2.0), and this code (MIT).
    Without it, a phone shows the call as a notification to touch; a TV box shows nothing, the call runs unseen.
 2. Write the settings: `minicall.conf.example` explains every line. Copy them to `/sdcard/minicall.conf` and start
    the app; it moves the file into its private storage.
+   To add contacts later, put only the new `contact=`, `tv=` and `babyphone-key=` lines into `/sdcard/minicall-add.conf`
+   and start the app again (`adb shell am force-stop org.minicall` first): they go behind the settings already there,
+   which stay as they are. A name that is there already with another value is refused.
 3. On the Echo Show: run `scripts/install-amazon-block.sh` of the echo-show-2gen repository, so that the firewall
    lets the new app out, and install its `echowake.sh`, which gives the microphone to a call (see below).
 
@@ -258,8 +261,9 @@ sh build.sh               # minicall.apk with both, signed with ../keys/signing-
 
 ## Tests
 
-On this machine, without a device (`helper/build.sh host` first):
+On this machine, without a device (`helper/build.sh host` first, not needed for the first one):
 
+- `tests/settings-test.sh` - adding contacts keeps the settings that are there.
 - `tests/call-test.sh` - two helpers call each other over SIP: H.264 both ways, audio both ways, events.
   `PARAMS_A=';medianat=ice;stunserver="stun:stun.l.google.com:19302"'` (and `PARAMS_B`) adds ICE.
 - `tests/webrtc-test.py WORKDIR SECONDS` - serves http://localhost:8099/, a page that calls the helper over WebRTC.
