@@ -54,6 +54,11 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -102,6 +107,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	// The number and name of the channel, shown at once when it is switched to (before anything is loaded).
 	private TextView channelLabel;
 	private final NumberEntry typed = new NumberEntry();
+	private KeyMap keys = new KeyMap();
 	// The screen part of a message (pushed or scheduled): the picture dimmed, the text centered.
 	private TextView message;
 	private Announcer announcer;
@@ -382,6 +388,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void start() {
+		loadKeys();
 		playlist = Playlist.load();
 		// Without a playlist this home screen would be a black screen nobody can leave.
 		if (playlist.urls.isEmpty()) {
@@ -406,6 +413,19 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		prefetchSpeech();
 		// Starts the optional MQTT remote control; the service ends itself when there is no /sdcard/mqtt.conf.
 		startService(new Intent(this, MqttService.class));
+	}
+
+	private void loadKeys() {
+		keys = new KeyMap();
+		File file = new File(Playlist.file().getParentFile(), KeyMap.FILE);
+		if (!file.exists()) return;
+		try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"))) {
+			keys = KeyMap.parse(r, KeyEvent::keyCodeFromString);
+			for (String problem : keys.problems) Log.w("minitv", KeyMap.FILE + ": " + problem);
+			Log.i("minitv", KeyMap.FILE + ": " + keys.size() + " keys");
+		} catch (IOException e) {
+			Log.w("minitv", KeyMap.FILE + " unreadable: " + e);
+		}
 	}
 
 	private void createPlayer() {
@@ -770,8 +790,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	 * ways out: hold Back, Menu or OK for 2.5 s to open the home app chooser (see also onNewIntent).
 	 */
 	@Override
-	public boolean dispatchKeyEvent(KeyEvent e) {
-		if (waiting) return super.dispatchKeyEvent(e);
+	public boolean dispatchKeyEvent(KeyEvent pressed) {
+		if (waiting) return super.dispatchKeyEvent(pressed);
+		int function = keys.of(pressed.getKeyCode(), pressed.getScanCode());
+		KeyEvent e = function == pressed.getKeyCode() ? pressed : new KeyEvent(pressed.getDownTime(), pressed.getEventTime(),
+				pressed.getAction(), function, pressed.getRepeatCount());
 		MqttService.keyPressed();
 		// Any key ends a message (its screen and its voice: the key is the acknowledgement), and does nothing else: not
 		// even when it is released (OK would open the list then).
@@ -870,6 +893,19 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		// The family's room (setting jitsi_room), to call back with one key; nothing when it is not set.
 		case KeyEvent.KEYCODE_PROG_GREEN:
 			if (down && e.getRepeatCount() == 0 && !Settings.jitsiRoom().isEmpty()) joinCall(Settings.jitsiRoom());
+			break;
+		case KeyMap.CHANNEL_LIST:
+			if (!down || e.getRepeatCount() > 0) break;
+			if (list.isOpen()) closeList();
+			else openList();
+			break;
+		case KeyMap.RADIO:
+			if (!down || e.getRepeatCount() > 0) break;
+			if (radioOn()) backToTv();
+			else toRadio();
+			break;
+		case KeyMap.INFO:
+			if (down && e.getRepeatCount() == 0 && transientUrl == null && !list.isOpen()) showProgramme();
 			break;
 		default:
 			volumeKey(e);
@@ -1198,7 +1234,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	/** After a channel change: time, title and subtitle for a few seconds. */
 	private void showBanner() {
-		if (transientUrl != null || !Settings.footer()) return;
+		if (transientUrl == null && Settings.footer()) showProgramme();
+	}
+
+	private void showProgramme() {
 		showClock(true);
 		int shown = channel;
 		whatIsOn(shown, show -> {
