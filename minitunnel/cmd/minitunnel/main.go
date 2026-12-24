@@ -376,14 +376,9 @@ func connect(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay b
 	if err != nil {
 		return nil, err
 	}
-	if out, err := exec.Command("adb", "connect", t.Addr).CombinedOutput(); err != nil || !strings.Contains(string(out), "connected") {
+	if err := client.ConnectADB(ctx, client.RunADB, d, t.Addr); err != nil {
 		t.Close()
-		// The same device connected over the LAN makes adb connect through the tunnel fail without saying why.
-		if lan, ferr := client.FindConnected(ctx, client.RunADB, d, t.Addr); ferr == nil && lan != "" {
-			return nil, fmt.Errorf("%s is already connected to this PC's adb server as %s: use that (adb -s %s ...), "+
-				"or run adb disconnect %s first", d.Name, lan, lan, lan)
-		}
-		return nil, fmt.Errorf("adb connect %s: %s %v", t.Addr, strings.TrimSpace(string(out)), err)
+		return nil, err
 	}
 	// The adb transport needs a moment to come up after connect.
 	exec.Command("adb", "-s", t.Addr, "wait-for-device").Run()
