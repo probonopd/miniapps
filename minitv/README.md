@@ -37,7 +37,10 @@ other packages.
 adb shell cmd role add-role-holder android.app.role.HOME org.minitv
 ```
 
-The unit then boots into the picture and the Home key returns to it.
+The unit then boots into the picture and the Home key returns to it. Started before the user's storage is unlocked
+and mounted, it stays black until it is and then starts the picture.
+
+On Google TV the command reports success but Home still opens Google's launcher, which declares a higher priority.
 
 ## Keys
 
