@@ -15,10 +15,17 @@ minitunnel NAME forward                        keep one tunnel open for several 
 minitunnel NAME self-update BINARY             replace minitunnel on the device, through the tunnel
 ```
 
+## Install on the PC
+
+Take `minitunnel-VERSION-OS-ARCH` from the [releases](https://github.com/probonopd/miniapps/releases) (`uname -sm`
+tells which one; `x86_64` is `amd64`, `aarch64` is `arm64`, `armv7l` is `arm`), make it executable and put it in the
+`PATH` as `minitunnel`. It needs `adb`.
+
 ## Build
 
 ```
 make            # build/minitunnel (PC), build/minitunnel-armv7 and -arm64 (devices); static, no cgo
+make pc         # dist/minitunnel-OS-ARCH for Linux, FreeBSD and OpenBSD, as in the releases
 make test       # unit tests and an end-to-end test through minicall's local test broker
 ```
 

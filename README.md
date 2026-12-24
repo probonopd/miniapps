@@ -25,8 +25,9 @@ Android TV boxes and projectors, and ordinary phones.
 Every change on `main` is built and published under
 [Releases](https://github.com/probonopd/miniapps/releases): one APK per app and processor, `armeabi-v7a` (32-bit
 ARM, e.g. the Echo Show and most TV boxes), `arm64-v8a` (64-bit ARM, current phones) and `x86_64` (Intel);
-minicaptive, minicam and minible have no native code and run on all. miniha is not an APK but a static binary per OS and processor
-(Linux, FreeBSD, OpenBSD; the Linux ones also run on Android from a root shell).
+minicaptive, minicam and minible have no native code and run on all. miniha and the PC's end of
+minitunnel are not APKs but static binaries per OS and processor (Linux, FreeBSD, OpenBSD; the Linux ones of miniha also
+run on Android from a root shell).
 
 To keep them up to date, use [Obtainium](https://github.com/ImranR98/Obtainium): add
 `https://github.com/probonopd/miniapps` once per app and set "Filter APKs by regular expression" to the app's
