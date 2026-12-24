@@ -56,6 +56,39 @@ On Google TV the command reports success but Home still opens Google's launcher,
 
 Every other key is swallowed.
 
+### Other keys (optional)
+
+A remote that sends something else, or a key that should do something else, needs no new build: the file
+`/sdcard/minitv-keys.conf` changes single keys. The table above is the default, for every key that is not in the file
+and without the file.
+
+```
+# a key by its Android name ("KEYCODE_" may be left out)
+KEYCODE_MENU = channel-list
+KEYCODE_INFO = info
+KEYCODE_PROG_BLUE = radio
+# a key by its scan code, for keys without a name (KEYCODE_UNKNOWN); it goes before the name
+scan:240 = channel-up
+```
+
+| Function | What it does |
+|---|---|
+| `0` to `9` | the number keys |
+| `ok`, `back`, `up`, `down`, `left`, `right` | these keys |
+| `channel-up`, `channel-down`, `volume-up`, `volume-down` | these keys |
+| `channel-list` | opens and closes the channel list |
+| `info` | the time and what is on, for as long as after a channel change |
+| `radio` | to the radio and back to the TV |
+| `call` | the video call of the family room |
+| `home-apps` | held for 2.5 s, the list of other home apps |
+| `none` | nothing |
+
+[minikeys](../minikeys/) shows the names and scan codes of a remote's keys. Then
+`adb push minitv-keys.conf /sdcard/`; the file is read whenever minitv comes to the front, so open another app (e.g.
+the settings) and go back. Wrong lines are left out and named in the log (`adb logcat -s minitv`). The Back key cannot
+be changed, so a wrong file locks nobody in. A key that the system keeps for itself never reaches minitv and cannot be
+used here either.
+
 ## Remote: the Menu button
 
 The remote's Menu button sends the Settings key, which the vendor window manager (`TvWindowManager`) handles itself
