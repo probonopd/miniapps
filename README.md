@@ -12,6 +12,7 @@ Android TV boxes and projectors, and ordinary phones.
 | [**minimirror**](minimirror/) | The picture of an attached USB camera on the whole screen, as a mirror, in its best fluid resolution and with all of the camera's own settings |
 | [**minicaptive**](minicaptive/) | Stays online in hotel and hospital WLANs: passes captive portals (WISPr, forms, JavaScript) by itself |
 | [**minible**](minible/) | What the Bluetooth LE devices around send - thermometers, beacons, trackers, phones - decoded as far as their formats are known, without full device addresses (rooted Echo Show) |
+| [**minikeys**](minikeys/) | What each key of a remote control or keyboard sends to an app, on the screen and in the log |
 | [**miniha**](miniha/) | A Home Assistant compatible hub in one static binary: MQTT discovery, automations, dashboards, HA REST and WebSocket APIs; runs on a Pi Zero 2 or a rooted Echo Show |
 
 ## Hardware notes
@@ -25,7 +26,7 @@ Android TV boxes and projectors, and ordinary phones.
 Every change on `main` is built and published under
 [Releases](https://github.com/probonopd/miniapps/releases): one APK per app and processor, `armeabi-v7a` (32-bit
 ARM, e.g. the Echo Show and most TV boxes), `arm64-v8a` (64-bit ARM, current phones) and `x86_64` (Intel);
-minicaptive, minicam and minible have no native code and run on all. miniha and the PC's end of
+minicaptive, minicam, minible and minikeys have no native code and run on all. miniha and the PC's end of
 minitunnel are not APKs but static binaries per OS and processor (Linux, FreeBSD, OpenBSD; the Linux ones of miniha also
 run on Android from a root shell).
 
@@ -61,6 +62,7 @@ minicall/helper/build.sh armv7 && minicall/helper/build.sh arm64 && sh minicall/
 minisshd/dropbear/build.sh && sh minisshd/build.sh
 sh minicaptive/build.sh
 sh minicam/build.sh
+sh minikeys/build.sh
 cd miniha && make          # Go 1.24; "make all" cross-compiles every target into dist/
 ```
 
