@@ -24,11 +24,14 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.os.UserManager;
 import android.animation.ValueAnimator;
 import android.util.Log;
 import android.view.Gravity;
@@ -128,6 +131,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	// yellow if there is no internet (20 s); nothing before that.
 	private View notice;
 	private final Handler notices = new Handler(Looper.getMainLooper());
+	private final Handler booting = new Handler(Looper.getMainLooper());
+	/** Started too early in the boot: only a black screen, until recreate(). */
+	private boolean waiting;
 	private boolean pictureUp;
 	private boolean buffering;
 	// The channel list opened with OK, and what the guide said recently: zapp-id -> show and when it was fetched.
@@ -207,9 +213,34 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 	};
 
+	/**
+	 * As the home screen this is started while the TV still boots. Until the user is unlocked the app's own files are
+	 * encrypted, and the card with the playlist is mounted a moment later still: without it start() would look for
+	 * another launcher, and where there is none the screen would stay black.
+	 */
+	private boolean storageReady() {
+		return (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || getSystemService(UserManager.class).isUserUnlocked())
+				&& Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
+	}
+
+	private void startWhenReady() {
+		if (!storageReady()) {
+			booting.postDelayed(this::startWhenReady, 250);
+			return;
+		}
+		Log.i("minitv", "storage ready");
+		recreate();
+	}
+
 	@Override
 	protected void onCreate(Bundle state) {
 		super.onCreate(state);
+		waiting = !storageReady();
+		if (waiting) {
+			Log.i("minitv", "started before the storage is ready, waiting");
+			booting.postDelayed(this::startWhenReady, 250);
+			return;
+		}
 		MqttService.installCrashHandler(this);
 		Settings.init(this);
 		Playlist.init(this);
@@ -332,6 +363,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	@Override
 	protected void onStart() {
 		super.onStart();
+		if (waiting) return;
 		running = true;
 		MqttService.tvChanged();
 		if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
@@ -402,6 +434,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	@Override
 	protected void onStop() {
+		if (waiting) {
+			super.onStop();
+			return;
+		}
 		running = false;
 		MqttService.tvChanged();
 		// The TV goes away with a text on it: the text with it, and a display lit for it dark again.
@@ -433,6 +469,10 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	@Override
 	protected void onNewIntent(Intent intent) {
 		super.onNewIntent(intent);
+		if (waiting) {
+			setIntent(intent);
+			return;
+		}
 		// "Ausschalten" from the voice side arrives here; anything else asks for the TV, so it comes back on first.
 		if (intent.hasExtra("off")) {
 			turnOff();
@@ -728,6 +768,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	 */
 	@Override
 	public boolean dispatchKeyEvent(KeyEvent e) {
+		if (waiting) return super.dispatchKeyEvent(e);
 		MqttService.keyPressed();
 		// Any key ends a message (its screen and its voice: the key is the acknowledgement), and does nothing else: not
 		// even when it is released (OK would open the list then).
@@ -969,7 +1010,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	@Override
 	protected void onDestroy() {
-		Speech.listeners.remove(speechChanged);
+		booting.removeCallbacksAndMessages(null);
+		if (!waiting) Speech.listeners.remove(speechChanged);
 		super.onDestroy();
 	}
 
