@@ -26,6 +26,10 @@ func OnAndroid() bool {
 	return err == nil
 }
 
+// File, when set, holds the DNS servers, one address per line. The Android app that hosts minitunnel writes it:
+// Android 8 and newer no longer have the net.dns properties.
+var File string
+
 var (
 	mu      sync.Mutex
 	cached  []string
@@ -40,6 +44,13 @@ func servers() []string {
 		return cached
 	}
 	var list []string
+	if File != "" {
+		data, err := os.ReadFile(File)
+		if err != nil {
+			return nil
+		}
+		return parse(string(data))
+	}
 	for _, p := range []string{"net.dns1", "net.dns2", "net.dns3", "net.dns4"} {
 		out, err := exec.Command(getprop, p).Output()
 		if err != nil {
@@ -53,13 +64,23 @@ func servers() []string {
 	return list
 }
 
+func parse(text string) []string {
+	var list []string
+	for _, line := range strings.Fields(text) {
+		if ip := net.ParseIP(line); ip != nil {
+			list = append(list, net.JoinHostPort(ip.String(), "53"))
+		}
+	}
+	return list
+}
+
 // Install points net.DefaultResolver at Android's DNS servers, trying them in order.
 func Install() {
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var d net.Dialer
-			var last error = errors.New("android: no DNS servers (net.dns1 to net.dns4 are empty)")
+			var last error = errors.New("android: no DNS servers known")
 			for _, s := range servers() {
 				c, err := d.DialContext(ctx, network, s)
 				if err == nil {

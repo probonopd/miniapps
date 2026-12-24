@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.minitunnel">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- To ask for a WLAN connection while Ethernet is there. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Never granted by a prompt: "adb shell pm grant", once after the install. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <!-- extractNativeLibs: minitunnel travels as libminitunnel.so, so that Android extracts it, executable. -->
+    <application android:label="minitunnel" android:extractNativeLibs="true" android:allowBackup="false">
+        <!-- Service and provider are for adb's shell user; the permission keeps every ordinary app out. -->
+        <service android:name=".TunnelService" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"/>
+        <provider android:name=".ConfigProvider" android:authorities="org.minitunnel" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"/>
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

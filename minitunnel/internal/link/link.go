@@ -47,12 +47,19 @@ type Peer struct {
 	channels  chan *Channel
 }
 
-func api() *webrtc.API {
+func api() (*webrtc.API, error) {
 	s := webrtc.SettingEngine{}
 	// The channels are used as byte streams, without pion's message callbacks.
 	s.DetachDataChannels()
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
-	return webrtc.NewAPI(webrtc.WithSettingEngine(s))
+	if InterfacesFile != "" {
+		n, err := newAppNet(InterfacesFile)
+		if err != nil {
+			return nil, err
+		}
+		s.SetNet(n)
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(s)), nil
 }
 
 func newPeer(stun []string) (*Peer, error) {
@@ -60,7 +67,11 @@ func newPeer(stun []string) (*Peer, error) {
 	for _, s := range stun {
 		servers = append(servers, webrtc.ICEServer{URLs: []string{"stun:" + s}})
 	}
-	pc, err := api().NewPeerConnection(webrtc.Configuration{ICEServers: servers})
+	a, err := api()
+	if err != nil {
+		return nil, err
+	}
+	pc, err := a.NewPeerConnection(webrtc.Configuration{ICEServers: servers})
 	if err != nil {
 		return nil, err
 	}

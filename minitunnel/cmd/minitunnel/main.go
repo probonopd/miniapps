@@ -33,6 +33,7 @@ import (
 	"github.com/probonopd/miniapps/minitunnel/internal/client"
 	"github.com/probonopd/miniapps/minitunnel/internal/device"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
+	"github.com/probonopd/miniapps/minitunnel/internal/link"
 	"github.com/probonopd/miniapps/minitunnel/internal/provision"
 )
 
@@ -41,6 +42,8 @@ const usage = `minitunnel: adb to a device anywhere (see DESIGN.md)
 On the PC:
   minitunnel keygen [--no-passphrase]        create this PC's owner key (asks for an optional passphrase)
   minitunnel provision NAME --serial S       set a device up over USB or the home LAN, pin it as NAME
+  minitunnel provision NAME --serial S --app --broker-from OTHER --topic TOPIC
+                                             the same for a device without root that runs the minitunnel app
   minitunnel list                            the pinned devices
   minitunnel NAME shell [command...]         root shell on the device
   minitunnel NAME install APK...             install or update apps (adb install -r)
@@ -52,6 +55,8 @@ On the PC:
 
 On the device (started by init, or as root by a Magisk module with --uid and --gids):
   minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
+On a device without root (started by the minitunnel app):
+  minitunnel serve --dir DIR --app
 `
 
 func main() {
@@ -96,7 +101,17 @@ func serve(args []string) error {
 	dir := fs.String("dir", provision.Dir, "the service's directory")
 	uid := fs.Int("uid", -1, "run as this uid (when started as root by something other than init)")
 	gids := fs.String("gids", "", "with --uid: the groups, the first one primary, comma separated")
+	app := fs.Bool("app", false, "hosted by the Android app, without root: adb port, DNS servers and interfaces from its files")
 	fs.Parse(args)
+	if *app {
+		androiddns.File = filepath.Join(*dir, device.DNSFile)
+		link.InterfacesFile = filepath.Join(*dir, device.InterfacesFile)
+		// The app holds the other end: when Android kills it, this must not stay behind as an orphan.
+		go func() {
+			io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}()
+	}
 	// Installed but not provisioned yet: wait quietly instead of failing (init would restart it every few seconds).
 	for logged := false; ; {
 		if _, err := os.Stat(filepath.Join(*dir, device.ConfigFile)); err == nil {
@@ -136,6 +151,11 @@ func serve(args []string) error {
 		fmt.Fprintf(out, "minitunnel: gateway: no app may connect: %v\n", uidErr)
 	}
 	s.SetAppUIDs(appUIDs)
+	if *app {
+		s.AppHosted = true
+		// The app reads this program's output and acts on this line.
+		s.StartADB = func() { fmt.Println("@start-adb") }
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	return s.Run(ctx)
@@ -249,9 +269,15 @@ func provisionCmd(args []string) error {
 	fs := flag.NewFlagSet("provision", flag.ExitOnError)
 	serial := fs.String("serial", "", "the device's adb serial (USB, or its address in the home LAN)")
 	stun := fs.String("stun", "", "STUN servers, comma separated (default: "+strings.Join(provision.DefaultSTUN, ",")+")")
+	app := fs.Bool("app", false, "the device has no root and runs the minitunnel app")
+	from := fs.String("broker-from", "", "with --app: the pinned device whose broker login to use")
+	topic := fs.String("topic", "", "with --app: the device's own MQTT topic")
 	fs.Parse(args[1:])
 	if *serial == "" {
 		return errors.New("--serial is needed")
+	}
+	if *app != (*from != "") || *app != (*topic != "") {
+		return errors.New("--app, --broker-from and --topic belong together")
 	}
 	k, err := owner()
 	if err != nil {
@@ -262,7 +288,19 @@ func provisionCmd(args []string) error {
 		list = strings.Split(*stun, ",")
 	}
 	host, _ := os.Hostname()
-	d, err := provision.Provision(name, *serial, k.Public().(ed25519.PublicKey), "owner@"+host, list)
+	pubKey, comment := k.Public().(ed25519.PublicKey), "owner@"+host
+	var d client.Device
+	if *app {
+		other, lerr := client.LoadDevice(*from)
+		if lerr != nil {
+			return lerr
+		}
+		bc := other.Broker
+		bc.Topic = *topic
+		d, err = provision.App(name, *serial, pubKey, comment, list, bc)
+	} else {
+		d, err = provision.Provision(name, *serial, pubKey, comment, list)
+	}
 	if err != nil {
 		return err
 	}

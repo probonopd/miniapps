@@ -19,6 +19,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,6 +77,11 @@ func (g GatewayConfig) discovery() string {
 
 // Files in the service's directory.
 const (
+	// Written by the Android app that hosts the service without root (serve --app): the port adbd listens on, a new
+	// one each time Wireless debugging is turned on, the network's DNS servers, and the network interfaces.
+	PortFile       = "adb.port"
+	DNSFile        = "dns"
+	InterfacesFile = "interfaces"
 	ConfigFile     = "config.json"
 	KeyFile        = "device.key"
 	PublicFile     = "device.pub"
@@ -90,11 +97,15 @@ const (
 
 // Service is the running device side.
 type Service struct {
-	dir    string
-	cfg    Config
-	key    ed25519.PrivateKey
-	guard  signal.ReplayGuard
-	logger *log.Logger
+	// AppHosted: adb is at the port in PortFile, not at ADBAddress.
+	AppHosted bool
+	// StartADB asks the app to turn Wireless debugging on, when a tunnel finds adb not running.
+	StartADB func()
+	dir      string
+	cfg      Config
+	key      ed25519.PrivateKey
+	guard    signal.ReplayGuard
+	logger   *log.Logger
 	// The one tunnel at a time; held only while renewed (lease.go).
 	lease *lease
 	// The broker connection; replaced when the device's last will changes (MQTT fixes it at connect).
@@ -184,6 +195,48 @@ func AppUIDs(dir string) (map[int]string, error) {
 
 // SetAppUIDs tells the service which uids AppUIDs found.
 func (s *Service) SetAppUIDs(uids map[int]string) { s.appUIDs = uids }
+
+// adbAddress is where the tunnels lead. The app's file can only choose a port: the host is always loopback.
+func (s *Service) adbAddress() (string, error) {
+	if !s.AppHosted {
+		return ADBAddress, nil
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, PortFile))
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 16)
+	if err != nil || port == 0 {
+		return "", fmt.Errorf("%s: not a port: %q", PortFile, data)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", port), nil
+}
+
+// How long a tunnel waits for the app to start adb: less than the PC's adb waits for an answer.
+var startLimit = 8 * time.Second
+
+func (s *Service) dialADB() (net.Conn, error) {
+	try := func() (net.Conn, error) {
+		addr, err := s.adbAddress()
+		if err != nil {
+			return nil, err
+		}
+		return net.DialTimeout("tcp", addr, 5*time.Second)
+	}
+	conn, err := try()
+	if err == nil || s.StartADB == nil {
+		return conn, err
+	}
+	s.StartADB()
+	// adb comes up at a new port, which the app writes to PortFile once it has found it.
+	for end := time.Now().Add(startLimit); time.Now().Before(end); {
+		time.Sleep(250 * time.Millisecond)
+		if conn, err = try(); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, err
+}
 
 // PublicKey is the device's key, for pinning on the PC.
 func (s *Service) PublicKey() ed25519.PublicKey { return s.key.Public().(ed25519.PublicKey) }
@@ -433,7 +486,7 @@ func (s *Service) session(req signal.Body, owner ed25519.PublicKey, t *tenancy, 
 				c.Close()
 				continue
 			}
-			conn, err := net.DialTimeout("tcp", ADBAddress, 5*time.Second)
+			conn, err := s.dialADB()
 			if err != nil {
 				s.logger.Printf("tunnel %s: adb: %v", req.Session[:8], err)
 				c.Close()
