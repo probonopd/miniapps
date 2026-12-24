@@ -69,6 +69,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private static final int HOME_PRESSES = 3;
 	private static final int HOME_WINDOW_MS = 3000;
 	private static final int LIST_MS = 15000;
+	private static final int NUMBER_MS = 2000;
 	private static final int OUT_MS = 400;
 	// 70% black behind the texts at the top and the bottom.
 	private static final int BAR_COLOR = 0xB3000000;
@@ -100,6 +101,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private FrameLayout footer;
 	// The number and name of the channel, shown at once when it is switched to (before anything is loaded).
 	private TextView channelLabel;
+	private final NumberEntry typed = new NumberEntry();
 	// The screen part of a message (pushed or scheduled): the picture dimmed, the text centered.
 	private TextView message;
 	private Announcer announcer;
@@ -280,7 +282,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		tvView.setCallback(new TvView.TvInputCallback() {
 			@Override
 			public void onVideoAvailable(String inputId) {
-				if (Settings.headerUntilPicture()) hideChannelLabelNow();
+				pictureShown();
 			}
 		});
 		root.addView(tvView, 1, new FrameLayout.LayoutParams(-1, -1));
@@ -444,6 +446,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		announcer.leave();
 		handler.removeCallbacksAndMessages(null);
 		holds.removeCallbacksAndMessages(null);
+		hideChannelLabelNow();
 		if (volumeWatched) {
 			unregisterReceiver(volumeChanged);
 			audio.unregisterAudioDeviceCallback(devicesChanged);
@@ -763,7 +766,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	/**
-	 * Every key is swallowed, so the only things that do anything are the channel and volume keys and the
+	 * Every key is swallowed, so the only things that do anything are the channel, number and volume keys and the
 	 * ways out: hold Back, Menu or OK for 2.5 s to open the home app chooser (see also onNewIntent).
 	 */
 	@Override
@@ -796,6 +799,20 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 				volumeKey(e);
 			}
 			return true;
+		}
+		int digit = digitOf(e.getKeyCode());
+		if (digit >= 0) {
+			if (down && e.getRepeatCount() == 0) numberKey(digit);
+			return true;
+		}
+		if (down && typed.pending()) {
+			boolean chosen = e.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER || e.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+			if (chosen) tuneTyped();
+			else hideChannelLabelNow();
+			if (chosen || e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+				swallowedKey = e.getKeyCode();
+				return true;
+			}
 		}
 		switch (e.getKeyCode()) {
 		case KeyEvent.KEYCODE_BACK:
@@ -867,6 +884,38 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (list.isOpen()) moveList(up ? -1 : 1);
 		else if (e.getRepeatCount() == 0) zap(up ? 1 : -1);
 	}
+
+	private static int digitOf(int key) {
+		if (key >= KeyEvent.KEYCODE_0 && key <= KeyEvent.KEYCODE_9) return key - KeyEvent.KEYCODE_0;
+		if (key >= KeyEvent.KEYCODE_NUMPAD_0 && key <= KeyEvent.KEYCODE_NUMPAD_9) return key - KeyEvent.KEYCODE_NUMPAD_0;
+		return -1;
+	}
+
+	/** The number typed so far, with the name of its channel; tuned as soon as no further digit can follow. */
+	private void numberKey(int digit) {
+		if (launchers != null) return;
+		if (list.isOpen()) closeList();
+		int channels = playlist.urls.size();
+		typed.add(digit, channels);
+		boolean exists = typed.number() < channels;
+		// Shown even when the header is off: without it nobody sees what was typed.
+		channelLabel.setText(typed + (exists ? "  " + playlist.names.get(typed.number()) : ""));
+		resetAnimation(channelLabel);
+		channelLabel.removeCallbacks(hideChannelLabel);
+		channelLabel.setVisibility(View.VISIBLE);
+		channelLabel.removeCallbacks(tuneTyped);
+		if (exists && typed.complete(channels)) tuneTyped();
+		// Not on handler: a retry of the stream on screen clears that.
+		else channelLabel.postDelayed(tuneTyped, NUMBER_MS);
+	}
+
+	private void tuneTyped() {
+		int number = typed.number();
+		hideChannelLabelNow();
+		if (number < playlist.urls.size() && (number != channel || transientUrl != null)) channelTo(number);
+	}
+
+	private final Runnable tuneTyped = this::tuneTyped;
 
 	private void volumeKey(KeyEvent e) {
 		if (e.getAction() != KeyEvent.ACTION_DOWN) return;
@@ -1243,8 +1292,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private final Runnable hideChannelLabel = () ->
 			animateOut(channelLabel, -channelLabel.getHeight(), () -> channelLabel.setVisibility(View.GONE));
 
-	/** The first picture is up: the name has done its job, away with it at once, without animation. */
+	/** The first picture is up: the name has done its job, unless a number is being typed there. */
+	private void pictureShown() {
+		if (Settings.headerUntilPicture() && !typed.pending()) hideChannelLabelNow();
+	}
+
+	/** Away with the name at once, without animation, and with a number that was being typed. */
 	private void hideChannelLabelNow() {
+		typed.clear();
+		channelLabel.removeCallbacks(tuneTyped);
 		channelLabel.removeCallbacks(hideChannelLabel);
 		resetAnimation(channelLabel);
 		channelLabel.setVisibility(View.GONE);
@@ -1305,6 +1361,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		transientUrl = null;
 		channel = index;
 		lightScreen();
+		hideChannelLabelNow();
 		showChannelLabel();
 		asHls = false;
 		noAudio = false;
@@ -1660,7 +1717,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		attempts = 0;
 		pictureUp = true;
 		setBackdrop(Backdrop.NONE);
-		if (Settings.headerUntilPicture()) hideChannelLabelNow();
+		pictureShown();
 		report(true, "ok");
 		if (bannerPending) {
 			bannerPending = false;
