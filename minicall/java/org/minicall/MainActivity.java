@@ -30,6 +30,8 @@ public final class MainActivity extends Activity implements CallService.Listener
 	private TvDialogs tvDialogs;
 	// The TVs that have a card: a TV found from a device contact gets one when minitv first answers.
 	private List<Tv> shownTvs = new ArrayList<>();
+	// A video link shared from another app, kept until a TV is known and the family can be asked which one.
+	private String pendingPlayUrl;
 	// The contacts the cards were made for: they are made again only when these change.
 	private List<Settings.Contact> shownContacts;
 
@@ -78,6 +80,29 @@ public final class MainActivity extends Activity implements CallService.Listener
 		scroll.addView(content);
 		col.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 		setContentView(col);
+		handleShareIntent(getIntent());
+	}
+
+	@Override
+	protected void onNewIntent(Intent intent) {
+		super.onNewIntent(intent);
+		setIntent(intent);
+		handleShareIntent(intent);
+		rebuild();
+	}
+
+	/** A link shared from another app (the YouTube app's "Share"): remember it, and ask which TV once TVs are known. */
+	private void handleShareIntent(Intent intent) {
+		if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+			return;
+		}
+		String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+		java.util.regex.Matcher m = text == null ? null : java.util.regex.Pattern.compile("https?://\\S+").matcher(text);
+		if (m != null && m.find()) {
+			pendingPlayUrl = m.group();
+		} else {
+			android.widget.Toast.makeText(this, Tv.w("Kein Link gefunden", "No link found"), android.widget.Toast.LENGTH_SHORT).show();
+		}
 	}
 
 	private GridLayout grid() {
@@ -150,6 +175,15 @@ public final class MainActivity extends Activity implements CallService.Listener
 		else if (st.hasAccount() && !s.registered()) setStatus(0xffffb300, Tv.w("Verbinde ...", "Connecting ..."));
 		else setStatus(0xff66bb6a, Tv.w("Bereit", "Ready"));
 		showTvs(st);
+		if (pendingPlayUrl != null) {
+			String url = pendingPlayUrl;
+			pendingPlayUrl = null;
+			List<Tv> tvs = new ArrayList<>();
+			for (Tv tv : st.tvs) {
+				if (tv.shown() && !(tv.guessed && ownTv(st, tv))) tvs.add(tv);
+			}
+			tvDialogs.playOn(tvs, url);
+		}
 		showContacts(st);
 		boolean watches = false;
 		for (Settings.Contact c : st.contacts) watches |= c.uri.startsWith("mqtt:");

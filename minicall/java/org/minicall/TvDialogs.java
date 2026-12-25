@@ -57,6 +57,16 @@ final class TvDialogs {
 		Button send = Ui.button(activity, Tv.w("Nachricht senden", "Send a message"), Ui.GREEN, 24);
 		send.setOnClickListener(v -> compose(tv));
 		col.addView(send, bigButton());
+		Button play = Ui.button(activity, Tv.w("Video abspielen", "Play a video"), Ui.GREEN, 24);
+		play.setOnClickListener(v -> play(tv));
+		col.addView(play, bigButton());
+		Button back = Ui.button(activity, Tv.w("Zurück zum Fernsehen", "Back to TV"), Ui.BLUE, 22);
+		back.setOnClickListener(v -> {
+			if (sendCmd(tv, "cmd/home", "")) {
+				Toast.makeText(activity, Tv.w("Zurück zum Fernsehen", "Back to TV"), Toast.LENGTH_SHORT).show();
+			}
+		});
+		col.addView(back, bigButton());
 		end = Ui.button(activity, Tv.w("Nachricht beenden", "End the message"), Ui.BLUE, 22);
 		end.setOnClickListener(v -> {
 			// An empty message ends the one on the TV: its text and its voice.
@@ -233,6 +243,83 @@ final class TvDialogs {
 			return false;
 		}
 		return true;
+	}
+
+	/** Any command to the TV (a video link, back to the TV); tells the family when the server is not reachable. */
+	private boolean sendCmd(Tv tv, String command, String payload) {
+		CallService s = CallService.get();
+		if (s == null || !s.sendToTv(tv, command, payload)) {
+			String why = s == null ? null : s.offline();
+			notice(Tv.w("Nicht gesendet", "Not sent"),
+					why != null ? why : Tv.w("Keine Verbindung zum Server", "No connection to the server"));
+			return false;
+		}
+		return true;
+	}
+
+	/** Pasting a video link (a YouTube address) for the TV to play. */
+	private void play(Tv tv) {
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Video an ", "Video to ") + tv.name));
+		EditText url = new EditText(activity);
+		url.setTextSize(20);
+		url.setTextColor(Ui.TEXT);
+		url.setHintTextColor(0xff78909c);
+		url.setHint(Tv.w("YouTube-Link einfügen", "Paste a YouTube link"));
+		url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+		url.setBackground(Ui.rounded(activity, 0xff263238));
+		int pad = Ui.dp(activity, 12);
+		url.setPadding(pad, pad, pad, pad);
+		col.addView(url, margins(0, 12));
+		Button send = Ui.button(activity, Tv.w("Abspielen", "Play"), Ui.GREEN, 24);
+		col.addView(send, bigButton());
+		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 22);
+		col.addView(cancel, bigButton());
+		Dialog d = dialog(col);
+		cancel.setOnClickListener(v -> d.dismiss());
+		send.setOnClickListener(v -> {
+			String u = url.getText().toString().trim();
+			if (u.isEmpty()) {
+				url.setError(Tv.w("Bitte einen Link einfügen", "Please paste a link"));
+				return;
+			}
+			if (sendCmd(tv, "cmd/play", u)) {
+				Toast.makeText(activity, Tv.w("Wird abgespielt", "Playing"), Toast.LENGTH_SHORT).show();
+				d.dismiss();
+			}
+		});
+		d.show();
+	}
+
+	/** A link shared from another app (the YouTube app's "Share"): play it on the one TV, or ask which of several. */
+	void playOn(List<Tv> tvs, String url) {
+		if (tvs.isEmpty()) {
+			notice(Tv.w("Kein Fernseher", "No TV"), Tv.w("Es ist kein Fernseher da.", "There is no TV to play on."));
+			return;
+		}
+		if (tvs.size() == 1) {
+			if (sendCmd(tvs.get(0), "cmd/play", url)) {
+				Toast.makeText(activity, Tv.w("Wird abgespielt", "Playing"), Toast.LENGTH_SHORT).show();
+			}
+			return;
+		}
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Auf welchem Fernseher?", "On which TV?")));
+		Dialog d = dialog(col);
+		for (Tv tv : tvs) {
+			Button b = Ui.button(activity, tv.name, Ui.GREEN, 22);
+			b.setOnClickListener(v -> {
+				if (sendCmd(tv, "cmd/play", url)) {
+					Toast.makeText(activity, Tv.w("Wird abgespielt", "Playing"), Toast.LENGTH_SHORT).show();
+					d.dismiss();
+				}
+			});
+			col.addView(b, bigButton());
+		}
+		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 22);
+		cancel.setOnClickListener(v -> d.dismiss());
+		col.addView(cancel, bigButton());
+		d.show();
 	}
 
 	private List<String> recent() {

@@ -571,8 +571,18 @@ public class MqttService extends Service {
 				setVolume(Integer.parseInt(payload));
 				break;
 			case "cmd/play":
-				if (cfg.url && payload.matches("[A-Za-z][A-Za-z0-9+.-]*://\\S+")) send(new Intent().putExtra("url", payload));
-				else result(command, false, cfg.url ? "not an address" : "disabled");
+				if (!cfg.url) {
+					result(command, false, "disabled");
+				} else if (!payload.matches("[A-Za-z][A-Za-z0-9+.-]*://\\S+")) {
+					result(command, false, "not an address");
+				} else if (!(isYouTube(payload) && openForeign(payload))) {
+					// A YouTube link belongs in the YouTube app; anything else (and YouTube if no such app) plays here.
+					send(new Intent().putExtra("url", payload));
+				}
+				break;
+			case "cmd/home":
+				// Leave whatever app is in front (a YouTube video) and come back to the TV, where it was.
+				send(new Intent());
 				break;
 			case "cmd/jitsi":
 				jitsi(payload);
@@ -950,6 +960,28 @@ public class MqttService extends Service {
 				.putExtra("token", VideoCall.TOKEN);
 		if (extras.getExtras() != null) intent.putExtras(extras.getExtras());
 		startActivity(intent);
+	}
+
+	/** A YouTube link, which belongs in the YouTube app (such as SmartTube), not our own player. */
+	private static boolean isYouTube(String url) {
+		String host = android.net.Uri.parse(url).getHost();
+		if (host == null) {
+			return false;
+		}
+		host = host.toLowerCase(java.util.Locale.ROOT);
+		return host.equals("youtu.be") || host.equals("youtube.com") || host.endsWith(".youtube.com");
+	}
+
+	/** Opens a link in whatever other app handles it, brought to the front; false if none would, or only we would. */
+	private boolean openForeign(String url) {
+		Intent view = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		android.content.pm.ResolveInfo r = getPackageManager().resolveActivity(view, 0);
+		if (r == null || r.activityInfo == null || getPackageName().equals(r.activityInfo.packageName)) {
+			return false;
+		}
+		view.setPackage(r.activityInfo.packageName);
+		startActivity(view);
+		return true;
 	}
 
 	private void setVolume(int percent) {

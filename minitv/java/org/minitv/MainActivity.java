@@ -442,6 +442,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		player = new ExoPlayer.Builder(this)
 				.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 30000, 1000, 2500).build())
 				.setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
+				// Hold the audio focus: coming back to the TV then silences a YouTube video still playing in another
+				// app (SmartTube), and the TV pauses rather than talks over a call or an alarm.
+				.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+						.setUsage(androidx.media3.common.C.USAGE_MEDIA)
+						.setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
 				.build();
 		player.addListener(this);
 		player.setVideoSurfaceView(video);
