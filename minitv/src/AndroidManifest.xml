@@ -9,6 +9,9 @@
     <!-- Only to delete /sdcard/mqtt.conf after its credentials have been moved into the private storage. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Reads the channels the TV tuner has scanned into the TvProvider, so a tuner: playlist entry can be matched to
+         one by name and tuned in a TvView; the app cannot scan or drive the tuner itself. -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <!-- A message wakes a display that shows the screensaver (the Echo Show's clock) or has gone to sleep. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- cmd/call: minicall takes calls only from apps signed with its key; declared here too, so that either app

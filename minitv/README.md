@@ -333,6 +333,47 @@ input `HW1`; the same way as `china-android-tv-deshittify/hdmi-input`). No signa
 screen. There is no input chooser. The vendor's source selector and live TV (`com.softwinner.awsource`,
 `awlivetv`) are disabled, because the remote's input key would open them and leave the app.
 
+## Broadcast tuner channels
+
+A playlist line `tuner:<name>` is a channel served by the device's own broadcast tuner (DVB-T/C/S, ATSC: whatever
+the box has) through the system's TV input framework, shown inside the app in the same `TvView` as the HDMI channel.
+For example:
+
+```
+#EXTINF:-1,Das Erste HD
+tuner:Das Erste HD
+```
+
+The name after `tuner:` is matched, case insensitive, against the display name of the channels that have been scanned
+into Android's TvProvider (in the Android TV settings; an app cannot scan). The matched channel is tuned by its input;
+no picture means the tuner input service draws its own "no signal" screen, exactly as for HDMI. When no scanned
+channel has that name the channel fails hard: a red screen with a message says the channel was not found, and nothing
+is played in its place (no guessing, no fallback). This needs the `READ_TV_LISTINGS` permission, which the app
+requests the first time it starts on a device that has the TV input framework.
+
+The `#EXTINF` line is optional but recommended: without it the channel is listed and spoken as the raw address
+(`tuner:Das Erste HD`); with it the name, aliases, `spoken="..."` and `hidden="yes"` work as for any other channel.
+
+### Internet fallback
+
+A tuner channel can name an internet stream to use when the tuner cannot deliver it, with a `fallback="..."`
+attribute on its `#EXTINF` line:
+
+```
+#EXTINF:-1 fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",Das Erste HD
+tuner:Das Erste HD
+```
+
+The tuner is always tried first. It falls back to the internet stream when the channel is not scanned, or when no
+picture arrives within a few seconds (no signal, weak signal, or the tuner is busy). Once it has fallen back it stays
+on the internet stream until you change channel; zapping back to the channel tries the tuner again. A tuner channel
+*without* a `fallback="..."` attribute still fails hard with the red "not found / no signal" screen - no silent
+fallback.
+
+Channel names can drift over time. For a stable reference, DVB carries a service triplet (original network id,
+transport stream id, service id) that survives rescans; a future minitv version may let a `tuner:` entry pin a
+channel by that triplet instead of by name.
+
 ## Radio
 
 The last channel is `Radio` (address `radio:`; say "Radio"). It is added at the end of every playlist; a playlist

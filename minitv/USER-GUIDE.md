@@ -33,6 +33,24 @@ https://example.com/channel1/master.m3u8
 https://example.com/channel2/master.m3u8
 ```
 
+A line can also be `tuner:<name>` for a channel from the device's own TV tuner (for example `tuner:Das Erste HD`): the
+name is matched against the channels scanned in the Android TV settings and tuned live, like the HDMI channel. If no
+scanned channel has that name, the TV shows a red "channel not found" screen (it never plays something else instead).
+Give it an `#EXTINF` line for a tidy name in the list:
+
+```
+#EXTINF:-1,Das Erste HD
+tuner:Das Erste HD
+```
+
+To use an internet stream when the tuner has no signal (or the channel is not scanned), add a `fallback="..."` with
+the stream address; the tuner is tried first and the internet stream fills in, staying until you change channel:
+
+```
+#EXTINF:-1 fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",Das Erste HD
+tuner:Das Erste HD
+```
+
 Or create a list of the German public broadcasters (43 channels) with the included script (Python 3):
 
 ```sh

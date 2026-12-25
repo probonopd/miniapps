@@ -122,6 +122,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private boolean holdFired;
 	// An address played on request over MQTT, instead of the channel of the playlist; null otherwise.
 	private String transientUrl;
+	// True while the current channel is a tuner: address whose name no scanned channel matches: a hard, visible error
+	// (red screen plus a message), never a stream retry and never the no-picture clock.
+	private boolean tunerUnresolved;
+	// The internet fallback of the current tuner channel (its fallback="..."), or null: used when the tuner cannot
+	// deliver the channel.
+	private String tunerFallback;
+	// Set to the fallback address once a tuner channel has fallen back to the internet; the channel then plays this
+	// stream (not the tuner) until the next channel change. Null while the tuner itself is playing.
+	private String fallbackUrl;
 	// A video call over everything but a message; the TV is stopped while it is open.
 	private VideoCall call;
 	// The HDMI input is shown by the system's TV input framework in a TvView, inside this app.
@@ -292,6 +301,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		tvView.setCallback(new TvView.TvInputCallback() {
 			@Override
 			public void onVideoAvailable(String inputId) {
+				// The tuner has a picture: cancel the fallback watchdog and keep the tuner.
+				handler.removeCallbacks(tunerFallbackWatchdog);
 				pictureShown();
 			}
 		});
@@ -378,17 +389,31 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (waiting) return;
 		running = true;
 		MqttService.tvChanged();
-		if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+		// READ_TV_LISTINGS is needed only to read the scanned channels a tuner: playlist entry names; a tuner channel
+		// fails hard and visibly without it, so it never gates start(). Both are only asked when the app was installed
+		// without "adb install -g".
+		java.util.List<String> need = new java.util.ArrayList<>();
+		if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+			need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+		}
+		// The constant is not in this build's android.jar, so the permission name is written out; it is the same value.
+		String readTvListings = "android.permission.READ_TV_LISTINGS";
+		if (Playlist.tvDevice() && checkSelfPermission(readTvListings) != PackageManager.PERMISSION_GRANTED) {
+			need.add(readTvListings);
+		}
+		if (need.isEmpty()) {
 			start();
 		} else {
-			// Only shown when the app was installed without "adb install -g".
-			requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE }, 0);
+			requestPermissions(need.toArray(new String[0]), 0);
 		}
 	}
 
 	@Override
 	public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-		if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && player == null) start();
+		// Start as soon as the one permission start() needs is granted, whatever the tuner listings permission did.
+		if (player == null && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+			start();
+		}
 	}
 
 	private void start() {
@@ -1413,7 +1438,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private String currentUrl() {
-		return transientUrl != null ? transientUrl : playlist.urls.get(channel);
+		if (transientUrl != null) {
+			return transientUrl;
+		}
+		// A tuner channel that has fallen back plays its internet address, so every path (stream vs tuner, reports,
+		// the no-picture clock) treats it as that stream until the next channel change restores the tuner.
+		if (fallbackUrl != null) {
+			return fallbackUrl;
+		}
+		return playlist.urls.get(channel);
 	}
 
 	/** Plays an address that is not in the playlist (asked for over MQTT); the next channel change ends it. */
@@ -1439,6 +1472,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		int index = playlist.names.indexOf(name);
 		channel = index < 0 ? 0 : index;
 		transientUrl = null;
+		fallbackUrl = null;
+		tunerFallback = null;
 		closeList();
 		hideChannelLabelNow();
 		tune();
@@ -1459,6 +1494,9 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			prefs.edit().putString("tv_name", playlist.names.get(channel)).apply();
 		}
 		transientUrl = null;
+		// A new channel: drop any tuner-to-internet fallback so the tuner is tried first again.
+		fallbackUrl = null;
+		tunerFallback = null;
 		channel = index;
 		lightScreen();
 		hideChannelLabelNow();
@@ -1523,6 +1561,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		// A channel chosen during a call (over MQTT) is remembered and tuned when the call ends.
 		if (call.active()) return;
 		retryPending = false;
+		tunerUnresolved = false;
 		guide.setVisibility(View.GONE);
 		if (!list.isOpen()) clock.setVisibility(View.GONE);
 		resetAnimation(footer);
@@ -1538,12 +1577,19 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			tuneHdmi();
 			return;
 		}
+		if (fallbackUrl == null && Playlist.tunerName(currentUrl()) != null) {
+			tunerFallback = transientUrl == null && channel < playlist.fallbacks.size() ? playlist.fallbacks.get(channel) : null;
+			tuneTuner(Playlist.tunerName(currentUrl()));
+			return;
+		}
 		handler.postDelayed(attemptTimeout, ATTEMPT_MS);
 		if (tvView.getVisibility() == View.VISIBLE) {
 			tvView.reset();
 			tvView.setVisibility(View.GONE);
-			video.setVisibility(View.VISIBLE);
 		}
+		// Always on, not only when the TvView was up: an unresolved tuner channel hides both surfaces, so a stream
+		// after it would otherwise have none to draw on.
+		video.setVisibility(View.VISIBLE);
 		setBackdrop(Backdrop.BLACK);
 		size = VideoSize.UNKNOWN;
 		MediaItem.Builder item = new MediaItem.Builder().setUri(currentUrl());
@@ -1677,6 +1723,84 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		if (best != null) tvView.tune(best, TvContract.buildChannelUriForPassthroughInput(best));
 	}
 
+	/**
+	 * A tuner channel of the playlist (tuner:&lt;name&gt;): the scanned channel of that display name, tuned in the
+	 * TvView so the system's privileged tuner input service does the tuning, exactly as the HDMI channel is shown. The
+	 * channels are those scanned in Android's TV settings (an app cannot scan); the name is matched case-insensitively.
+	 * When no scanned channel has the name, or the tuner cannot deliver a picture, the channel falls back to its
+	 * internet address (fallback="..."); without one it fails hard: a red screen and a message say so, with no
+	 * guessing, because the only honest outcome is then to show that the channel is not there.
+	 */
+	private void tuneTuner(String name) {
+		player.stop();
+		player.clearMediaItems();
+		video.setVisibility(View.GONE);
+		Tuner.Channel found = Tuner.resolve(this, name);
+		if (found == null) {
+			// Not scanned: the internet stream stands in for it if there is one, else this is a hard, visible error.
+			if (tunerFallback != null) {
+				fallBack("not scanned");
+				return;
+			}
+			tunerUnresolved = true;
+			if (tvView.getVisibility() == View.VISIBLE) {
+				tvView.reset();
+				tvView.setVisibility(View.GONE);
+			}
+			pictureUp = false;
+			setBackdrop(Backdrop.RED);
+			report(false, "tuner-not-found");
+			MqttService.error("tuner", "no scanned channel named \"" + name + "\"", "tuner-not-found");
+			presentMessage(MessageSpec.of("Channel not found on the TV tuner:\n" + name
+					+ "\n\nScan the channels in the Android TV settings, or correct the name in the playlist."));
+			return;
+		}
+		tvView.setVisibility(View.VISIBLE);
+		pictureUp = true;
+		setBackdrop(Backdrop.NONE);
+		report(true, "tuner");
+		if (Settings.footer()) showClock(true);
+		tvView.tune(found.inputId, found.uri);
+		// With a fallback, wait a short while for a picture; no picture (no signal, weak signal, tuner busy) switches
+		// to the internet stream. onVideoAvailable cancels this. Without a fallback the tuner input shows its own
+		// no-signal screen and we wait indefinitely, as before.
+		if (tunerFallback != null) {
+			handler.postDelayed(tunerFallbackWatchdog, TUNER_PICTURE_MS);
+		}
+	}
+
+	// How long a tuner channel that has a fallback waits for a picture before falling back to the internet.
+	private static final int TUNER_PICTURE_MS = 8000;
+
+	private final Runnable tunerFallbackWatchdog = () -> {
+		if (player == null) {
+			return;
+		}
+		fallBack("no picture within " + TUNER_PICTURE_MS / 1000 + " s");
+	};
+
+	/** Leaves the tuner for the current channel's internet address and plays it like any stream, until the channel is
+	 *  changed. The reason is only for the log and the MQTT state. */
+	private void fallBack(String why) {
+		if (tunerFallback == null) {
+			return;
+		}
+		Log.i("minitv", "tuner channel " + channel + " falls back to the internet (" + why + ")");
+		MqttService.error("tuner", "tuner channel \"" + playlist.names.get(channel) + "\" " + why
+				+ ", playing the internet fallback", "tuner-fallback");
+		if (tvView.getVisibility() == View.VISIBLE) {
+			tvView.reset();
+			tvView.setVisibility(View.GONE);
+		}
+		fallbackUrl = tunerFallback;
+		asHls = false;
+		noAudio = false;
+		// currentUrl() now returns the fallback address, so tune() takes the ordinary stream path (with its retries
+		// and red screen), and scheduleNotice() restarts the no-picture clock for it.
+		tune();
+		scheduleNotice();
+	}
+
 	/** What the MQTT service publishes as the state of the TV; on the red or yellow screen with the code of the last stream error. */
 	private void report(boolean hasPicture, String screenKind) {
 		boolean notice = screenKind.startsWith("red") || screenKind.startsWith("yellow");
@@ -1700,6 +1824,12 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		pictureUp = false;
 		if (Playlist.HDMI.equals(currentUrl())) {
 			report(true, "hdmi");
+			return;
+		}
+		// A tuner channel, like HDMI, is shown by the input service, which draws its own "no signal" screen when there
+		// is none: minitv does not run its own no-picture clock over it. An unresolved tuner name keeps its red screen.
+		if (Playlist.tunerName(currentUrl()) != null) {
+			report(!tunerUnresolved, tunerUnresolved ? "tuner-not-found" : "tuner");
 			return;
 		}
 		// The radio has no picture to wait for, and its stations stay on the screen: never a red or yellow screen

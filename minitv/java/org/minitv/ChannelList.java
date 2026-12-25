@@ -1,5 +1,6 @@
 package org.minitv;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -17,7 +18,8 @@ final class ChannelList extends ListView {
 	private List<String> names;
 	private String[] details;
 	private int cursor;
-	private boolean closing;
+	private boolean opened;
+	private ValueAnimator slideIn;
 	private static final int SLIDE_MS = 300;
 
 	private final BaseAdapter adapter = new BaseAdapter() {
@@ -58,42 +60,56 @@ final class ChannelList extends ListView {
 		setDivider(null);
 		setFocusable(false);
 		setVerticalScrollBarEnabled(false);
-		setVisibility(GONE);
 		setAdapter(adapter);
+		// Stays visible (drawn) the whole time, parked off the left edge when closed. A list that became visible only
+		// on open did not paint its slide-in frames over the tuner's live-video surface (it stayed half drawn until
+		// the next key); keeping it in every draw pass, and only sliding it in and out, avoids that.
+		setTranslationX(-10000f);
 	}
 
 	void open(List<String> channels, int current) {
 		names = channels;
 		details = new String[channels.size()];
 		cursor = current;
-		// Slides in from the left while fading in.
+		if (slideIn != null) {
+			slideIn.cancel();
+		}
 		animate().cancel();
-		closing = false;
-		boolean wasHidden = getVisibility() != VISIBLE;
-		setVisibility(VISIBLE);
+		setAlpha(1f);
+		boolean wasClosed = !opened;
+		opened = true;
 		refresh();
-		if (wasHidden) {
-			setAlpha(0f);
-			setTranslationX(-slideWidth());
-			animate().alpha(1f).translationX(0f).setDuration(SLIDE_MS).setInterpolator(new DecelerateInterpolator()).start();
+		if (wasClosed) {
+			// Slide in from the left. Each frame also invalidates the parent, so the picture under it recomposes.
+			final float from = -slideWidth();
+			setTranslationX(from);
+			slideIn = ValueAnimator.ofFloat(from, 0f);
+			slideIn.setDuration(SLIDE_MS);
+			slideIn.setInterpolator(new DecelerateInterpolator());
+			slideIn.addUpdateListener(a -> {
+				setTranslationX((Float) a.getAnimatedValue());
+				// A translation alone did not repaint over the tuner's video surface; only a layout pass did (that is
+				// why an arrow press showed the list). Force one each frame so the slide actually paints.
+				requestLayout();
+				invalidate();
+			});
+			slideIn.start();
 		} else {
-			setAlpha(1f);
 			setTranslationX(0f);
 		}
 	}
 
-	/** Slides out to the left while fading out. */
+	/** Slides out to the left and parks there, staying drawn for the next open. */
 	void close() {
-		if (getVisibility() != VISIBLE || closing) return;
-		closing = true;
+		if (!opened) {
+			return;
+		}
+		opened = false;
+		if (slideIn != null) {
+			slideIn.cancel();
+		}
 		animate().cancel();
-		animate().alpha(0f).translationX(-slideWidth()).setDuration(SLIDE_MS).setInterpolator(new AccelerateInterpolator())
-				.withEndAction(() -> {
-					setVisibility(GONE);
-					closing = false;
-					setAlpha(1f);
-					setTranslationX(0f);
-				}).start();
+		animate().translationX(-slideWidth()).setDuration(SLIDE_MS).setInterpolator(new AccelerateInterpolator()).start();
 	}
 
 	private float slideWidth() {
@@ -103,7 +119,7 @@ final class ChannelList extends ListView {
 
 	/** Open, and not on its way out: the keys belong to the list. */
 	boolean isOpen() {
-		return getVisibility() == VISIBLE && !closing;
+		return opened;
 	}
 
 	int cursor() {

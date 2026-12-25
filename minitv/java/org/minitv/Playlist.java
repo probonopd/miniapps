@@ -20,11 +20,15 @@ final class Playlist {
 	/** The address of the channel that shows the local radio stations. It is the last channel unless the playlist has it. */
 	static final String RADIO = "radio:";
 	static final String RADIO_NAME = "Radio";
+	/** The address prefix of a broadcast channel served by the device's own TV tuner through the TV input framework.
+	 *  The text after it is the scanned channel's display name, e.g. tuner:Das Erste HD. */
+	static final String TUNER = "tuner:";
 	// False on a device without the TV input framework (a smart display): the HDMI channel is then not there at all.
 	private static volatile boolean hdmiPresent = true;
 	private static final Pattern ALIASES = Pattern.compile("aliases=\"([^\"]*)\"");
 	private static final Pattern ZAPP_ID = Pattern.compile("zapp-id=\"([^\"]*)\"");
 	private static final Pattern SPOKEN = Pattern.compile("spoken=\"([^\"]*)\"");
+	private static final Pattern FALLBACK = Pattern.compile("fallback=\"([^\"]*)\"");
 
 	// The programme guide (channel list with what is on, and the banner after a channel change) is on unless the
 	// header says #EXTM3U guide="off".
@@ -38,6 +42,17 @@ final class Playlist {
 	// What can be said for a channel: its name and the alternative names of aliases="a;b" in its #EXTINF line.
 	final List<String> phrases = new ArrayList<>();
 	final List<Integer> owners = new ArrayList<>();
+	// The internet address a tuner channel falls back to when the tuner cannot deliver it (fallback="..." in its
+	// #EXTINF line), or null: the tuner channel then fails hard with no fallback.
+	final List<String> fallbacks = new ArrayList<>();
+
+	/** The scanned-channel display name a {@code tuner:} address carries, or null when url is not a tuner address. */
+	static String tunerName(String url) {
+		if (url == null || !url.startsWith(TUNER)) {
+			return null;
+		}
+		return url.substring(TUNER.length()).trim();
+	}
 
 	/** The index of the channel with this name (case does not matter), or -1. */
 	int indexOfName(String name) {
@@ -80,7 +95,7 @@ final class Playlist {
 	static Playlist parse(BufferedReader r) throws IOException {
 		Playlist playlist = new Playlist();
 		{
-			String line, name = null, aliases = null, zappId = null, said = null;
+			String line, name = null, aliases = null, zappId = null, said = null, fallback = null;
 			boolean hidden = false, radioListed = false;
 			while ((line = r.readLine()) != null) {
 				line = line.replace("﻿", "").trim();
@@ -98,6 +113,8 @@ final class Playlist {
 					zappId = m.find() && !m.group(1).isEmpty() ? m.group(1) : null;
 					m = SPOKEN.matcher(line);
 					said = m.find() && !m.group(1).trim().isEmpty() ? m.group(1).trim() : null;
+					m = FALLBACK.matcher(line);
+					fallback = m.find() && !m.group(1).trim().isEmpty() ? m.group(1).trim() : null;
 					hidden = line.contains("hidden=\"yes\"");
 				} else if (!line.isEmpty() && line.charAt(0) != '#' && (hidden || (!hdmiPresent && line.equals(HDMI)))) {
 					// A channel hidden in the playlist (or HDMI without a TV input service) is not there at all: not zapped to,
@@ -106,24 +123,27 @@ final class Playlist {
 					aliases = null;
 					zappId = null;
 					said = null;
+					fallback = null;
 					hidden = false;
 				} else if (!line.isEmpty() && line.charAt(0) != '#') {
-					playlist.add(line, name, zappId, said, aliases);
+					playlist.add(line, name, zappId, said, aliases, fallback);
 					name = null;
 					aliases = null;
 					zappId = null;
 					said = null;
+					fallback = null;
 				}
 			}
-			if (!radioListed && !playlist.urls.isEmpty()) playlist.add(RADIO, RADIO_NAME, null, null, null);
+			if (!radioListed && !playlist.urls.isEmpty()) playlist.add(RADIO, RADIO_NAME, null, null, null, null);
 		}
 		return playlist;
 	}
 
-	private void add(String url, String name, String zappId, String said, String aliases) {
+	private void add(String url, String name, String zappId, String said, String aliases, String fallback) {
 		int index = urls.size();
 		urls.add(url);
 		zappIds.add(zappId);
+		fallbacks.add(fallback);
 		names.add(name == null || name.isEmpty() ? url : name);
 		spoken.add(said != null ? said : SpokenName.of(names.get(index)));
 		phrases.add(names.get(index));
