@@ -38,6 +38,10 @@ public final class MainActivity extends Activity implements CallService.Listener
 	@Override
 	protected void onCreate(Bundle state) {
 		super.onCreate(state);
+		// A phone holds this screen upright; a TV (leanback) keeps it landscape. The video call sets its own.
+		boolean tv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+		setRequestedOrientation(tv ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+				: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 		CallService.start(this, new Intent(this, CallService.class));
 		tvDialogs = new TvDialogs(this);
 

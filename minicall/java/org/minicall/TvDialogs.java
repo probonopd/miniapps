@@ -30,7 +30,7 @@ import org.json.JSONObject;
  * family, not for setting the TV up (that is minitv-config.html): big buttons, plain words, few choices.
  */
 final class TvDialogs {
-	private static final int RECENT_MAX = 4;
+	private static final int RECENT_MAX = 30;
 	private final Activity activity;
 	private final SharedPreferences prefs;
 	// The TV dialog that is open, to follow what the TV reports.
@@ -67,10 +67,10 @@ final class TvDialogs {
 			}
 		});
 		col.addView(back, bigButton());
-		end = Ui.button(activity, Tv.w("Nachricht beenden", "End the message"), Ui.BLUE, 22);
+		end = Ui.button(activity, Tv.w("Nachricht löschen", "Clear message"), Ui.BLUE, 22);
 		end.setOnClickListener(v -> {
-			// An empty message ends the one on the TV: its text and its voice.
-			if (send(tv, "")) Toast.makeText(activity, Tv.w("Beendet", "Ended"), Toast.LENGTH_SHORT).show();
+			// An empty message clears the one on the TV: its text and its voice. Harmless when there is none.
+			if (send(tv, "")) Toast.makeText(activity, Tv.w("Gelöscht", "Cleared"), Toast.LENGTH_SHORT).show();
 		});
 		col.addView(end, bigButton());
 		Button close = Ui.button(activity, Tv.w("Schließen", "Close"), Ui.GRAY, 22);
@@ -93,7 +93,6 @@ final class TvDialogs {
 		String p = openTv.messageProgress();
 		progress.setText(p == null ? "" : p);
 		progress.setVisibility(p == null ? View.GONE : View.VISIBLE);
-		end.setVisibility(openTv.messageActive() ? View.VISIBLE : View.GONE);
 	}
 
 	/** Writing a message: the text, how (shown, read out or both), how long it stays, how often it is read out. */
@@ -104,7 +103,7 @@ final class TvDialogs {
 		text.setTextSize(22);
 		text.setTextColor(Ui.TEXT);
 		text.setHintTextColor(0xff78909c);
-		text.setHint(Tv.w("Was soll der Fernseher sagen?", "What should the TV say?"));
+		text.setHint(Tv.w("Zum Schreiben hier tippen", "Tap here to type a message"));
 		text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
 				| InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
 		text.setMinLines(2);
@@ -112,18 +111,13 @@ final class TvDialogs {
 		int pad = Ui.dp(activity, 12);
 		text.setPadding(pad, pad, pad, pad);
 		col.addView(text, margins(0, 12));
-		// The last texts, to send again with one touch (the same reminder every day).
+		// The last texts, to send again without typing: a button opens the list to pick from, so the keyboard
+		// stays closed unless the family taps the field above to write something new.
 		List<String> recent = recent();
 		if (!recent.isEmpty()) {
-			col.addView(label(Tv.w("Zuletzt gesendet:", "Sent before:")));
-			for (String r : recent) {
-				Button b = Ui.button(activity, r, Ui.GRAY, 16);
-				b.setOnClickListener(v -> {
-					text.setText(r);
-					text.setSelection(r.length());
-				});
-				col.addView(b, margins(0, 6));
-			}
+			Button pick = Ui.button(activity, Tv.w("Letzte Nachrichten \u25BE", "Recent messages \u25BE"), Ui.GRAY, 20);
+			pick.setOnClickListener(v -> pickRecent(text, recent));
+			col.addView(pick, bigButton());
 		}
 		col.addView(label(Tv.w("Wie?", "How?")));
 		Choice mode = new Choice(new String[] { Tv.w("Zeigen", "Show"), Tv.w("Vorlesen", "Read out"), Tv.w("Beides", "Both") },
@@ -175,10 +169,9 @@ final class TvDialogs {
 			d.dismiss();
 			refresh();
 		});
-		// The keyboard at once: writing is what this dialog is for.
-		d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+		// No keyboard on open: the family picks a recent message instead, and taps the field only to write a new one.
+		d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
 		d.show();
-		text.requestFocus();
 	}
 
 	/** Something that cannot be done now, and why, in words a caller understands; one button to close it. */
@@ -317,6 +310,26 @@ final class TvDialogs {
 			col.addView(b, bigButton());
 		}
 		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 22);
+		cancel.setOnClickListener(v -> d.dismiss());
+		col.addView(cancel, bigButton());
+		d.show();
+	}
+
+	/** The last messages to pick from without the keyboard; picking one fills the field, ready to send. */
+	private void pickRecent(EditText text, List<String> recent) {
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Letzte Nachrichten", "Recent messages")));
+		Dialog d = dialog(col);
+		for (String r : recent) {
+			Button b = Ui.button(activity, r, Ui.GRAY, 18);
+			b.setOnClickListener(v -> {
+				text.setText(r);
+				text.setSelection(r.length());
+				d.dismiss();
+			});
+			col.addView(b, margins(0, 6));
+		}
+		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 20);
 		cancel.setOnClickListener(v -> d.dismiss());
 		col.addView(cancel, bigButton());
 		d.show();
