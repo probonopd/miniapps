@@ -21,7 +21,8 @@ rm -rf "$b/native"
 for arch in ${ARCHS:-armv7 arm64}; do
 	abi=$(apk_abi "$arch")
 	mkdir -p "$b/native/lib/$abi"
-	make -C "$here" "build/minitunnel-$arch"
+	# CI builds the Go binaries in a job of its own and drops them here, so the APK job needs no Go (as minicall does).
+	[ -x "$here/build/minitunnel-$arch" ] || make -C "$here" "build/minitunnel-$arch"
 	cp "$here/build/minitunnel-$arch" "$b/native/lib/$abi/libminitunnel.so"
 done
 

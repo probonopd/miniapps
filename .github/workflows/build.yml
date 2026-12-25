@@ -223,6 +223,8 @@ jobs:
           sh minimirror/build.sh
           sh minible/build.sh
           sh minikeys/build.sh
+          # The on-device app; the Go binaries are already in minitunnel/build (installed above), so no Go here.
+          sh minitunnel/android/build.sh
       - name: Collect
         run: |
           mkdir dist
@@ -230,6 +232,9 @@ jobs:
             for abi in armeabi-v7a arm64-v8a x86_64; do
               cp "$app/$app-$abi.apk" "dist/$app-$VERSION-$abi.apk"
             done
+          done
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            cp "minitunnel/android/minitunnel-$abi.apk" "dist/minitunnel-$VERSION-$abi.apk"
           done
           cp minicaptive/minicaptive.apk "dist/minicaptive-$VERSION.apk"
           cp minicam/minicam.apk "dist/minicam-$VERSION.apk"
@@ -299,4 +304,4 @@ jobs:
             for f in "$app-bin/$app"-*; do mv "$f" "dist/$(basename "$f" | sed "s/^$app-/$app-$VERSION-/")"; done
           done
           gh release create "v$VERSION" dist/* --verify-tag --title "miniapps $VERSION" --notes \
-            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam, minible and minikeys run on all. miniha and minitunnel (the PC's end) come as static binaries per OS and processor (<app>-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
+            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam, minible and minikeys run on all. minitunnel ships both the on-device app (one APK per processor) and its PC end; miniha and minitunnel's PC end come as static binaries per OS and processor (<app>-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
