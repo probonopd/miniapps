@@ -25,7 +25,7 @@ for arch in ${ARCHS:-armv7 arm64}; do
 	cp "$here/build/minitunnel-$arch" "$b/native/lib/$abi/libminitunnel.so"
 done
 
-# Wireless debugging needs Android 11 (API 30), but apktool raises targetSdk to minSdk, and from targetSdk 30 on
-# Android refuses the v1 signature of common/sign.py.
+# Wireless debugging needs Android 11 (API 30), but apktool raises targetSdk to minSdk, and that has to be 27 here and
+# in minitv for minitv to reach the gateway's socket (common/apk.sh).
 JAVAC_FLAGS=-Werror apk_compile "$b" "$stubs" 28 "" "" "$app"/java/org/minitunnel/*.java
-apk_package_abis "$app/src" 28 "$app/minitunnel" "$b" "$b/native"
+APK_TARGET=27 apk_package_abis "$app/src" 27 "$app/minitunnel" "$b" "$b/native"

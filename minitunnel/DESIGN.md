@@ -205,6 +205,9 @@ Payloads are UTF-8 text (all our apps send text or JSON).
 
 Rules:
 
+- **Without root** (the app in `android/`): an app cannot read Android's package list, so the app writes one at each
+  start of the binary, `packages.list` in the service's directory, with only the apps signed with its own key. Both
+  apps are built for targetSdk 27: from 28 on, Android 9 and newer keep apps from connecting to each other's sockets.
 - **Who may connect**: the peer's uid (`SO_PEERCRED`) must be root (the device's own root helpers, such as blescan)
   or the uid of one of the packages in `config.json` (`gateway.packages`, default `org.minitv`). The service reads
   the uids from `/data/system/packages.list` while it is still root at its start, then drops to its own uid as

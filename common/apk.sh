@@ -81,6 +81,9 @@ apk_package_abis() {
 # apk_package SRCDIR MIN_SDK VERSION_CODE VERSION_NAME OUT.apk BUILDDIR [DIR...]
 # Manifest and resources of SRCDIR with apktool, the dex files of BUILDDIR/dex, and the contents of each DIR (native
 # libraries, assets) go into OUT.apk, signed with the shared key. targetSdk 28: newer targets need a v2 signature.
+# APK_TARGET=27 for the apps that talk to each other over a local socket: from 28 on, Android 9 and newer give every
+# app its own SELinux categories and refuse the connection. The price: at the first start of an app with a screen,
+# Android 14 says once that it was made for an older version.
 apk_package() {
 	_src=$1 _min=$2 _code=$3 _name=$4 _out=$5 _b=$6
 	shift 6
@@ -94,7 +97,7 @@ usesFramework:
 apkFileName: unsigned.apk
 sdkInfo:
   minSdkVersion: '$_min'
-  targetSdkVersion: '28'
+  targetSdkVersion: '${APK_TARGET:-28}'
 packageInfo:
   renameManifestPackage: null
 versionInfo:

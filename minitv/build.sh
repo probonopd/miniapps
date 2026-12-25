@@ -38,4 +38,5 @@ unzip -j -q "$lib"/freefont-ttf-*.zip "*/FreeSansBold.ttf" -d "$b/model/assets/f
 
 # Java -> classes -> dex, then manifest and resources, dex, native libraries and the speech model into the APK
 apk_compile "$b" "$stubs" 21 "${cp_all%:}" "$(ls "$b"/jars/*.jar | tr '\n' ' ')" "$here"/java/org/minitv/*.java
-apk_package_abis "$here/src" 21 "$here/minitv" "$b" "$b/native" "$b/model"
+# 27 like minitunnel, whose gateway carries the MQTT (common/apk.sh).
+APK_TARGET=27 apk_package_abis "$here/src" 21 "$here/minitv" "$b" "$b/native" "$b/model"
