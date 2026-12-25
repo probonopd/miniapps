@@ -60,6 +60,10 @@ minitunnel provision NAME --serial ADDRESS:PORT --app --broker-from OTHER --topi
 ```
 
 `--broker-from` takes the broker login of a device already pinned on this PC; `TOPIC` must be the new device's own.
+minitv reaches its MQTT through this app too. Installed after it, minitv gets in once minitunnel starts again (a
+reboot does it). On Android 14, minitv shows once that it was made for an older Android version: close that with OK;
+after Back it comes again.
+
 What differs: the shell is adb's `shell` user, not root; the PC's adb key must be paired with the device, a second
 factor besides the owner key; with Ethernet plugged in, WLAN must
 stay switched on with a saved network in reach (Android runs Wireless debugging only while on a WLAN; the app asks

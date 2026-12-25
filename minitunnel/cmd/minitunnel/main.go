@@ -32,6 +32,7 @@ import (
 	"github.com/probonopd/miniapps/minitunnel/internal/callsign"
 	"github.com/probonopd/miniapps/minitunnel/internal/client"
 	"github.com/probonopd/miniapps/minitunnel/internal/device"
+	"github.com/probonopd/miniapps/minitunnel/internal/gateway"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
 	"github.com/probonopd/miniapps/minitunnel/internal/provision"
@@ -103,7 +104,9 @@ func serve(args []string) error {
 	gids := fs.String("gids", "", "with --uid: the groups, the first one primary, comma separated")
 	app := fs.Bool("app", false, "hosted by the Android app, without root: adb port, DNS servers and interfaces from its files")
 	fs.Parse(args)
+	packages := gateway.PackagesList
 	if *app {
+		packages = filepath.Join(*dir, device.PackagesFile)
 		androiddns.File = filepath.Join(*dir, device.DNSFile)
 		link.InterfacesFile = filepath.Join(*dir, device.InterfacesFile)
 		// The app holds the other end: when Android kills it, this must not stay behind as an orphan.
@@ -129,7 +132,7 @@ func serve(args []string) error {
 		time.Sleep(30 * time.Second)
 	}
 	// The apps that may use the gateway: Android's package list is readable by root only, so before dropping it.
-	appUIDs, uidErr := device.AppUIDs(*dir)
+	appUIDs, uidErr := device.AppUIDs(*dir, packages)
 	if *uid >= 0 {
 		if err := dropRoot(*uid, *gids); err != nil {
 			return err

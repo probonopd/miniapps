@@ -10,6 +10,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -121,6 +123,18 @@ public final class TunnelService extends Service {
 		return text.toString();
 	}
 
+	// Android's own list is for root only. Only apps signed like this one: any app can call itself org.minitv.
+	private String packages() {
+		StringBuilder text = new StringBuilder();
+		PackageManager pm = getPackageManager();
+		for (ApplicationInfo a : pm.getInstalledApplications(0)) {
+			if (pm.checkSignatures(getPackageName(), a.packageName) == PackageManager.SIGNATURE_MATCH) {
+				text.append(a.packageName).append(' ').append(a.uid).append('\n');
+			}
+		}
+		return text.toString();
+	}
+
 	// Under a new name first: the binary may read the file at any moment.
 	private void write(String name, String text) {
 		File file = new File(ConfigProvider.dir(this), name);
@@ -139,6 +153,7 @@ public final class TunnelService extends Service {
 		try {
 			while (!stopping) {
 				long start = System.currentTimeMillis();
+				write("packages.list", packages());
 				Process p = new ProcessBuilder(getApplicationInfo().nativeLibraryDir + "/libminitunnel.so",
 						"serve", "--dir", dir.getPath(), "--app").redirectErrorStream(true).start();
 				process = p;

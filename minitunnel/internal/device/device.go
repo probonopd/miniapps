@@ -80,6 +80,7 @@ const (
 	// Written by the Android app that hosts the service without root (serve --app): the port adbd listens on, a new
 	// one each time Wireless debugging is turned on, the network's DNS servers, and the network interfaces.
 	PortFile       = "adb.port"
+	PackagesFile   = "packages.list"
 	DNSFile        = "dns"
 	InterfacesFile = "interfaces"
 	ConfigFile     = "config.json"
@@ -174,9 +175,9 @@ func leaseTime() time.Duration {
 	return 3 * Recheck
 }
 
-// AppUIDs finds the uids of the packages the gateway lets in, from Android's package list, which only root (and
-// system) can read: serve calls it before it drops root.
-func AppUIDs(dir string) (map[int]string, error) {
+// AppUIDs finds the uids of the packages the gateway lets in, from a package list: Android's own, which only root (and
+// system) can read, so serve calls this before it drops root; or, without root, the one the app wrote.
+func AppUIDs(dir, list string) (map[int]string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, ConfigFile))
 	if err != nil {
 		return nil, err
@@ -185,7 +186,7 @@ func AppUIDs(dir string) (map[int]string, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
 	}
-	f, err := os.Open(gateway.PackagesList)
+	f, err := os.Open(list)
 	if err != nil {
 		return nil, err
 	}
