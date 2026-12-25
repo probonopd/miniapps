@@ -28,6 +28,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- A video link shared from another app (the YouTube app's "Share") can be played on a TV. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
         </activity>
         <!-- Its own task (empty affinity): when the call ends, Android returns to whatever was in front before (the
              launcher, minitv, minicall's main screen), not to minicall's main screen lying under it in one task. -->
