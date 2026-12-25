@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.media.AudioDeviceCallback;
@@ -60,7 +61,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** A TV set and home screen: full-screen picture, channel up/down, volume up/down, nothing else. */
 public class MainActivity extends Activity implements Player.Listener, VideoCall.Listener {
@@ -71,7 +75,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private static final int ATTEMPT_MS = 7000;
 	private static final int BOOST_MB = 1000;
 	private static final int HOLD_MS = 2500;
-	private static final int HOME_PRESSES = 3;
+	private static final int HOME_PRESSES = 2;
 	private static final int HOME_WINDOW_MS = 3000;
 	private static final int LIST_MS = 15000;
 	private static final int NUMBER_MS = 2000;
@@ -552,9 +556,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		long now = SystemClock.uptimeMillis();
 		homePresses = now - lastHomePress < HOME_WINDOW_MS ? homePresses + 1 : 1;
 		lastHomePress = now;
+		// A long hold of Home is swallowed by the system before it reaches an app, so the apps menu opens on a
+		// second Home press instead: the one reliable Home gesture an app on this box can see.
 		if (homePresses >= HOME_PRESSES) {
 			homePresses = 0;
-			otherLauncher();
+			if (list.isOpen()) {
+				closeList();
+			} else {
+				chooseHome();
+			}
 		}
 	}
 
@@ -787,7 +797,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	/**
 	 * Every key is swallowed, so the only things that do anything are the channel, number and volume keys and the
-	 * ways out: hold Back, Menu or OK for 2.5 s to open the home app chooser (see also onNewIntent).
+	 * ways out: hold Back, Menu or OK for 2.5 s to open the apps menu (Home opens it too, see onNewIntent).
 	 */
 	@Override
 	public boolean dispatchKeyEvent(KeyEvent pressed) {
@@ -1126,8 +1136,53 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void launch(ActivityInfo a) {
-		startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-				.setComponent(new ComponentName(a.packageName, a.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+		PackageManager pm = getPackageManager();
+		// An app is reached through its own launch door; the home-door form is only for a home app that has no
+		// launcher entry of its own, so that the "other home app" escape still works when the playlist is empty.
+		Intent intent = pm.getLeanbackLaunchIntentForPackage(a.packageName);
+		if (intent == null) {
+			intent = pm.getLaunchIntentForPackage(a.packageName);
+		}
+		if (intent == null) {
+			intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+					.setComponent(new ComponentName(a.packageName, a.name));
+		}
+		intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		startActivity(intent);
+	}
+
+	/**
+	 * Every app on the system that can be launched, the user's own first and then the system's, each group ordered by
+	 * name; this one is left out. The box the long hold and the Home key open, so it reaches more than channels.
+	 */
+	private List<ActivityInfo> appsForMenu() {
+		PackageManager pm = getPackageManager();
+		Map<String, ActivityInfo> byPackage = new LinkedHashMap<>();
+		for (String category : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_HOME}) {
+			Intent query = new Intent(Intent.ACTION_MAIN).addCategory(category);
+			for (ResolveInfo r : pm.queryIntentActivities(query, 0)) {
+				ActivityInfo a = r.activityInfo;
+				if (a.packageName.equals(getPackageName())) {
+					continue;
+				}
+				if (a.name.endsWith(".FallbackHome")) {
+					continue;
+				}
+				if (!byPackage.containsKey(a.packageName)) {
+					byPackage.put(a.packageName, a);
+				}
+			}
+		}
+		List<ActivityInfo> apps = new ArrayList<>(byPackage.values());
+		Collections.sort(apps, (x, y) -> {
+			boolean systemX = (x.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+			boolean systemY = (y.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+			if (systemX != systemY) {
+				return systemX ? 1 : -1;
+			}
+			return String.valueOf(x.loadLabel(pm)).compareToIgnoreCase(String.valueOf(y.loadLabel(pm)));
+		});
+		return apps;
 	}
 
 	/** Opens the next home app that is not this one; every call picks the following one. */
@@ -1140,15 +1195,16 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	/**
-	 * Holding Back, Menu or OK: the list of the other home apps, to start one of them. The default home app stays
-	 * this one; nothing here changes it.
+	 * Holding Back, Menu or OK, or two presses of Home: the apps on the system, the user's own first, to start one.
+	 * The default home app stays this one; nothing here changes it.
 	 */
 	private void chooseHome() {
 		holdFired = true;
-		launchers = otherLaunchers();
+		launchers = appsForMenu();
 		if (launchers.isEmpty()) return;
 		List<String> labels = new ArrayList<>();
 		for (ActivityInfo a : launchers) labels.add(String.valueOf(a.loadLabel(getPackageManager())));
+		Log.i("minitv", "apps menu: " + labels);
 		list.open(labels, 0);
 		clock.setVisibility(View.GONE);
 		list.removeCallbacks(closeList);
