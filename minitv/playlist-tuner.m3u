@@ -1,0 +1,89 @@
+#EXTM3U
+#EXTINF:-1 aliases="Eingang;Computer" spoken="Ha De Em I",HDMI
+hdmi:
+#EXTINF:-1 zapp-id="das_erste" aliases="Das Erste;Erstes;Das Erste Deutsches Fernsehen" spoken="A Er De" fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",ARD
+tuner:#1.1051.10301
+#EXTINF:-1 zapp-id="zdf" aliases="Zweites;Zweites Deutsches Fernsehen" spoken="Zet De Eff" fallback="http://zdf-hls-15.akamaized.net/hls/live/2016498/de/high/master.m3u8",ZDF
+tuner:#1.1079.11110
+#EXTINF:-1 zapp-id="swr_bw" aliases="Baden-Württemberg;SWR Baden-Württemberg;Südwestrundfunk Baden-Württemberg" spoken="Es We Er Be We" fallback="https://swrbwd-hls.akamaized.net/hls/live/2018672/swrbwd/master.m3u8",SWR BW
+tuner:#1.1073.10303
+#EXTINF:-1 zapp-id="one" aliases="One" spoken="A Er De Wan" fallback="https://mcdn-one.ard.de/ardone/hls/master.m3u8",ARD ONE
+tuner:#61441.10023.10376
+#EXTINF:-1 zapp-id="ard_alpha" aliases="Alpha;BR Alpha" spoken="A Er De Alpha" fallback="https://mcdn.br.de/br/fs/ard_alpha/hls/de/master.m3u8",ARD Alpha
+tuner:#61441.10018.10377
+#EXTINF:-1 zapp-id="tagesschau24" aliases="Tagesschau;Tagesschau 24" spoken="A Er De Tagesschau" fallback="https://tagesschau.akamaized.net/hls/live/2020115/tagesschau/tagesschau_1/master.m3u8",ARD Tagesschau
+tuner:#61441.10018.10375
+#EXTINF:-1 zapp-id="zdf_neo" spoken="Zet De Eff Neo" fallback="http://zdf-hls-16.akamaized.net/hls/live/2016499/de/high/master.m3u8",ZDF neo
+tuner:#61441.10009.11130
+#EXTINF:-1 zapp-id="zdf_info" spoken="Zet De Eff Info" fallback="http://zdf-hls-17.akamaized.net/hls/live/2016500/de/high/master.m3u8",ZDF info
+tuner:#1.1079.11170
+#EXTINF:-1 zapp-id="mdr_sachsen" aliases="Sachsen;Mitteldeutscher Rundfunk Sachsen" spoken="Em De Er Sachsen" fallback="https://mdrtvsnhls.akamaized.net/hls/live/2016928/mdrtvsn/master.m3u8",MDR Sachsen
+tuner:#1.1101.10352
+##EXTINF:-1 hidden="yes" zapp-id="mdr_thueringen" aliases="Thüringen;Mitteldeutscher Rundfunk Thüringen" spoken="Em De Er Thüringen",MDR Thüringen
+#https://mdrtvthhls.akamaized.net/hls/live/2016880/mdrtvth/master.m3u8
+##EXTINF:-1 hidden="yes" zapp-id="mdr_sachsen_anhalt" aliases="Sachsen-Anhalt;Mitteldeutscher Rundfunk Sachsen-Anhalt" spoken="Em De Er Sachsen-Anhalt",MDR Sachsen-Anhalt
+#https://mdrtvsahls.akamaized.net/hls/live/2016879/mdrtvsa/master.m3u8
+#EXTINF:-1 zapp-id="phoenix" aliases="Phönix" spoken="Phönix" fallback="http://zdf-hls-19.akamaized.net/hls/live/2016502/de/high/master.m3u8",PHOENIX
+tuner:#61441.10009.10331
+#EXTINF:-1 zapp-id="rbb_berlin" aliases="Berlin;Rundfunk Berlin-Brandenburg Berlin" spoken="Er Be Be Berlin" fallback="https://rbb-hls-berlin.akamaized.net/hls/live/2017824/rbb_berlin/master.m3u8",RBB Berlin
+tuner:#1.1079.10351
+##EXTINF:-1 hidden="yes" zapp-id="rbb_brandenburg" aliases="Brandenburg;Rundfunk Berlin-Brandenburg Brandenburg" spoken="Er Be Be Brandenburg",RBB Brandenburg
+#https://rbb-hls-brandenburg.akamaized.net/hls/live/2017825/rbb_brandenburg/master.m3u8
+#EXTINF:-1 zapp-id="br_sued" aliases="Bayern Süd;Bayern;Bayerischer Rundfunk Süd" spoken="Be Er Süd" fallback="https://mcdn.br.de/br/fs/bfs_sued/hls/de/master.m3u8",BR Süd
+tuner:#1.1101.10325
+##EXTINF:-1 hidden="yes" zapp-id="br_nord" aliases="Bayern Nord;Bayerischer Rundfunk Nord;Franken" spoken="Be Er Nord",BR Nord
+#https://mcdn.br.de/br/fs/bfs_nord/hls/de/master.m3u8
+#EXTINF:-1 zapp-id="hr" aliases="Hessen;Hessischer Rundfunk;HR Fernsehen" spoken="Ha Er" fallback="https://hr-live.ard-mcdn.de/hr/live/hls/de/master.m3u8",HR
+tuner:#61441.10014.10355
+#EXTINF:-1 zapp-id="sr" aliases="Saarland;Saarländischer Rundfunk;SR Fernsehen" spoken="Es Er" fallback="https://srfs.akamaized.net/hls/live/689649/srfsgeo/index.m3u8",SR
+tuner:#61441.10018.10378
+#EXTINF:-1 zapp-id="swr_rp" aliases="Rheinland-Pfalz;SWR Rheinland-Pfalz;Südwestrundfunk Rheinland-Pfalz" spoken="Es We Er Er Pe" fallback="https://swrrpd-hls.akamaized.net/hls/live/2018676/swrrpd/master.m3u8",SWR RP
+tuner:#1.1051.10304
+##EXTINF:-1 hidden="yes" zapp-id="ndr_hh" aliases="Norddeutscher Rundfunk Hamburg" spoken="En De Er Hamburg",NDR Hamburg
+#https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_hh/master.m3u8
+#EXTINF:-1 zapp-id="ndr_nds" aliases="Niedersachsen;Norddeutscher Rundfunk Niedersachsen" spoken="En De Er Niedersachsen" fallback="https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_nds/master.m3u8",NDR Niedersachsen
+tuner:#1.1101.10327
+##EXTINF:-1 hidden="yes" zapp-id="ndr_sh" aliases="Schleswig-Holstein;Norddeutscher Rundfunk Schleswig-Holstein" spoken="En De Er Schleswig-Holstein",NDR Schleswig-Holstein
+#https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_sh/master.m3u8
+##EXTINF:-1 hidden="yes" zapp-id="ndr_mv" aliases="Mecklenburg-Vorpommern;Norddeutscher Rundfunk Mecklenburg-Vorpommern" spoken="En De Er Mecklenburg-Vorpommern",NDR Mecklenburg-Vorpommern
+#https://mcdn.ndr.de/ndr/hls/ndr_fs/ndr_mv/master.m3u8
+##EXTINF:-1 aliases="Deutsche Welle" spoken="De We",DW
+#https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8
+#EXTINF:-1 zapp-id="wdr" aliases="Westdeutscher Rundfunk;Nordrhein-Westfalen" spoken="We De Er" fallback="https://wdr-live.ard-mcdn.de/wdr/live/hls/de/master.m3u8",WDR (Deutschland)
+tuner:#1.1051.28332
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Bonn",WDR Lokalzeit Bonn
+#https://wdrlokalzeit.akamaized.net/hls/live/2018021/wdrlz_bonn/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Essen",WDR Lokalzeit Essen
+#https://wdrlokalzeit.akamaized.net/hls/live/2018027/wdrlz_essen/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Aachen",WDR Lokalzeit Aachen
+#https://wdrlokalzeit.akamaized.net/hls/live/2018019/wdrlz_aachen/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Siegen",WDR Lokalzeit Siegen
+#https://wdrlokalzeit.akamaized.net/hls/live/2018020/wdrlz_siegen/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Münster",WDR Lokalzeit Münster
+#https://wdrlokalzeit.akamaized.net/hls/live/2018025/wdrlz_muensterland/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Dortmund",WDR Lokalzeit Dortmund
+#https://wdrlokalzeit.akamaized.net/hls/live/2018022/wdrlz_dortmund/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Duisburg",WDR Lokalzeit Duisburg
+#https://wdrlokalzeit.akamaized.net/hls/live/2018024/wdrlz_duisburg/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Bielefeld",WDR Lokalzeit Bielefeld
+#https://wdrlokalzeit.akamaized.net/hls/live/2018026/wdrlz_bielefeld/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Wuppertal",WDR Lokalzeit Wuppertal
+#https://wdrlokalzeit.akamaized.net/hls/live/2018028/wdrlz_wuppertal/master.m3u8
+##EXTINF:-1 hidden="yes" spoken="We De Er Lokalzeit Düsseldorf",WDR Lokalzeit Düsseldorf
+#https://wdrlokalzeit.akamaized.net/hls/live/2018023/wdrlz_duesseldorf/master.m3u8
+#EXTINF:-1 zapp-id="arte" aliases="Arte Deutsch;Arte Deutschland" spoken="Arte Deutsch" fallback="https://artesimulcast.akamaized.net/hls/live/2030993/artelive_de/index.m3u8",ARTE DE
+tuner:#61441.10014.10302
+##EXTINF:-1 hidden="yes" aliases="Arte Französisch;Arte Frankreich;Arte France" spoken="Arte Französisch",ARTE FR
+#https://artesimulcast.akamaized.net/hls/live/2031003/artelive_fr/index.m3u8
+#EXTINF:-1 zapp-id="dreisat" aliases="Drei Sat;Dreisat" spoken="Drei Sat" fallback="https://zdf-hls-18.akamaized.net/hls/live/2016501/dach/high/master.m3u8",3Sat
+tuner:#1.1079.11150
+#EXTINF:-1 zapp-id="kika" aliases="Kinderkanal;Ki Ka" spoken="Kika" fallback="https://kikageohls.akamaized.net/hls/live/2022693/livetvkika_de/master.m3u8",KiKA
+tuner:#61441.10009.11160
+##EXTINF:-1 hidden="yes" aliases="ORF Eins;Österreich Eins" spoken="O Er Eff Eins",ORF-1
+#https://orf1.mdn.ors.at/out/u/orf1/qxb/manifest.m3u8
+#EXTINF:-1 aliases="ORF Zwei;Österreich Zwei" spoken="O Er Eff Zwei" fallback="https://orf2.mdn.ors.at/out/u/orf2/qxb/manifest.m3u8",ORF-2
+tuner:#61441.10000.54320
+##EXTINF:-1 hidden="yes" aliases="ORF Drei" spoken="O Er Eff Drei",ORF-3
+#https://orf3.mdn.ors.at/out/u/orf3/qxb/manifest.m3u8
+##EXTINF:-1 hidden="yes" spoken="O Er Eff Sport",ORF-Sport
+#https://orfs.mdn.ors.at/out/u/orfs/qxb/manifest.m3u8
