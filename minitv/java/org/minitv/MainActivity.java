@@ -418,6 +418,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	private void start() {
 		loadKeys();
+		dumpTunerChannels();
 		playlist = Playlist.load();
 		// Without a playlist this home screen would be a black screen nobody can leave.
 		if (playlist.urls.isEmpty()) {
@@ -1447,6 +1448,32 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			return fallbackUrl;
 		}
 		return playlist.urls.get(channel);
+	}
+
+	/**
+	 * A diagnostic for writing tuner: playlist entries: when a file named dump-tuner-channels sits next to the playlist,
+	 * the scanned channels are written to tuner-channels.txt, one per line, as the stable tuner:#onid.tsid.sid address,
+	 * a tab, the display number, a tab and the name. Off unless that flag file is present.
+	 */
+	private void dumpTunerChannels() {
+		if (!Playlist.tvDevice()) {
+			return;
+		}
+		java.io.File dir = Playlist.file().getParentFile();
+		if (dir == null || !new java.io.File(dir, "dump-tuner-channels").exists()) {
+			return;
+		}
+		StringBuilder sb = new StringBuilder();
+		for (Tuner.Listing c : Tuner.all(this)) {
+			sb.append(c.tunerAddress()).append('\t').append(c.number == null ? "" : c.number).append('\t')
+					.append(c.name == null ? "" : c.name).append('\n');
+		}
+		try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "tuner-channels.txt"))) {
+			w.write(sb.toString());
+			Log.i("minitv", "tuner channels dumped to tuner-channels.txt");
+		} catch (java.io.IOException e) {
+			Log.w("minitv", "cannot write tuner-channels.txt: " + e);
+		}
 	}
 
 	/** Plays an address that is not in the playlist (asked for over MQTT); the next channel change ends it. */

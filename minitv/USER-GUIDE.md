@@ -51,6 +51,10 @@ the stream address; the tuner is tried first and the internet stream fills in, s
 tuner:Das Erste HD
 ```
 
+Instead of the name you can use the channel's stable DVB id, `tuner:#<onid>.<tsid>.<sid>`, which does not change when
+channels are rescanned. To list the ids of your scanned channels, create an empty file `/sdcard/dump-tuner-channels`
+and start the TV; minitv writes them to `/sdcard/tuner-channels.txt`.
+
 Or create a list of the German public broadcasters (43 channels) with the included script (Python 3):
 
 ```sh

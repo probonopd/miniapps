@@ -370,9 +370,23 @@ on the internet stream until you change channel; zapping back to the channel tri
 *without* a `fallback="..."` attribute still fails hard with the red "not found / no signal" screen - no silent
 fallback.
 
-Channel names can drift over time. For a stable reference, DVB carries a service triplet (original network id,
-transport stream id, service id) that survives rescans; a future minitv version may let a `tuner:` entry pin a
-channel by that triplet instead of by name.
+### Pinning a channel by its DVB triplet
+
+Channel names can drift over time, and the channel number and row id change on every rescan. For a stable reference a
+tuner channel can instead be named by its DVB service triplet - original network id, transport stream id and service
+id, which the broadcaster assigns and which survives a rescan:
+
+```
+#EXTINF:-1 fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",Das Erste
+tuner:#1.1051.10301
+```
+
+The form is `tuner:#<onid>.<tsid>.<sid>`. It is matched the same way as a name, across all tuner inputs, and works with
+`fallback="..."` just the same.
+
+To find the triplets of the scanned channels, put an empty file named `dump-tuner-channels` next to the playlist
+(`/sdcard/dump-tuner-channels`) and start the TV: minitv writes `/sdcard/tuner-channels.txt`, one line per channel as
+`tuner:#onid.tsid.sid`, a tab, the channel number, a tab and the name. Delete the flag file to stop it.
 
 ## Radio
 
