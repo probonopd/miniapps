@@ -79,6 +79,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private static final int HOME_WINDOW_MS = 3000;
 	private static final int LIST_MS = 15000;
 	private static final int NUMBER_MS = 2000;
+	// Last row of the channel list on a tuner device: opens the full list of scanned channels.
+	private static final String MORE = "Mehr...";
 	private static final int OUT_MS = 400;
 	// 70% black behind the texts at the top and the bottom.
 	private static final int BAR_COLOR = 0xB3000000;
@@ -161,6 +163,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private ChannelList list;
 	// Set while the list shows the other home apps instead of the channels.
 	private List<ActivityInfo> launchers;
+	// Non-null while the "Mehr..." browser of all scanned tuner channels is open; selecting one tunes it transiently.
+	private List<Tuner.Listing> scanned;
 	private final java.util.Map<String, Guide.Show> shows = new java.util.HashMap<>();
 	private final java.util.Map<String, Long> fetched = new java.util.HashMap<>();
 	private long guideQuietUntil;
@@ -1244,7 +1248,13 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 
 	/** Short press of OK: all channels, to move through with up and down; OK tunes the selected one. */
 	private void openList() {
-		list.open(playlist.names, channel);
+		List<String> names = playlist.names;
+		// On a tuner device, a last "Mehr..." row opens the full list of scanned channels.
+		if (Playlist.tvDevice()) {
+			names = new ArrayList<>(playlist.names);
+			names.add(MORE);
+		}
+		list.open(names, channel);
 		showPower(0);
 		showClock(false);
 		list.removeCallbacks(closeList);
@@ -1252,9 +1262,28 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		fetchSelected();
 	}
 
+	/** The "Mehr..." row: replace the channel list with every scanned tuner channel, number and name. */
+	private void openScannedList() {
+		scanned = Tuner.all(this);
+		if (scanned.isEmpty()) {
+			closeList();
+			presentMessage(MessageSpec.of("Keine Sender gefunden"));
+			return;
+		}
+		List<String> names = new ArrayList<>();
+		for (Tuner.Listing c : scanned) {
+			names.add((c.number == null || c.number.isEmpty() ? "" : c.number + "  ") + c.name);
+		}
+		list.open(names, 0);
+		showClock(false);
+		list.removeCallbacks(closeList);
+		list.postDelayed(closeList, LIST_MS);
+	}
+
 	private void moveList(int step) {
 		list.move(step);
-		if (launchers != null) {
+		// The apps menu and the scanned-channel browser have no programme guide to fetch for the selected row.
+		if (launchers != null || scanned != null) {
 			list.removeCallbacks(closeList);
 			list.postDelayed(closeList, LIST_MS);
 			return;
@@ -1271,16 +1300,34 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		list.removeCallbacks(fetchSelected);
 		list.close();
 		launchers = null;
+		scanned = null;
 		clock.setVisibility(View.GONE);
 		hidePower.run();
 	}
 
 	private void chooseListed() {
 		int index = list.cursor();
-		ActivityInfo other = launchers == null ? null : launchers.get(index);
+		if (launchers != null) {
+			ActivityInfo other = launchers.get(index);
+			closeList();
+			launch(other);
+			return;
+		}
+		if (scanned != null) {
+			Tuner.Listing c = index >= 0 && index < scanned.size() ? scanned.get(index) : null;
+			closeList();
+			if (c != null) {
+				playUrl(c.tunerAddress());
+				showTransientLabel(c.name);
+			}
+			return;
+		}
+		if (index == playlist.names.size()) {
+			openScannedList();
+			return;
+		}
 		closeList();
-		if (other != null) launch(other);
-		else if (index != channel) channelTo(index);
+		if (index != channel) channelTo(index);
 	}
 
 	private final Runnable closeList = this::closeList;
@@ -1313,6 +1360,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	}
 
 	private void fetchSelected() {
+		if (scanned != null) return;
 		int index = list.cursor();
 		whatIsOn(index, show -> {
 			if (list.isOpen()) list.setDetail(index, show.line());
@@ -1409,6 +1457,16 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	private void showChannelLabel() {
 		if (!Settings.header()) return;
 		channelLabel.setText((Settings.headerNumber() ? channel + "  " : "") + playlist.names.get(channel));
+		resetAnimation(channelLabel);
+		channelLabel.removeCallbacks(hideChannelLabel);
+		channelLabel.setVisibility(View.VISIBLE);
+		if (!Settings.headerUntilPicture()) channelLabel.postDelayed(hideChannelLabel, Settings.headerSeconds() * 1000L);
+	}
+
+	/** The name of a channel that is not in the playlist (a scanned channel picked from "Mehr..."), shown like a zap. */
+	private void showTransientLabel(String name) {
+		if (!Settings.header() || name == null) return;
+		channelLabel.setText(name);
 		resetAnimation(channelLabel);
 		channelLabel.removeCallbacks(hideChannelLabel);
 		channelLabel.setVisibility(View.VISIBLE);
