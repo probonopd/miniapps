@@ -29,6 +29,7 @@ import (
 	"github.com/probonopd/miniapps/minitunnel/internal/gateway"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
+	"github.com/probonopd/miniapps/minitunnel/internal/remote"
 	"github.com/probonopd/miniapps/minitunnel/internal/signal"
 )
 
@@ -481,25 +482,38 @@ func (s *Service) session(req signal.Body, owner ed25519.PublicKey, t *tenancy, 
 	for {
 		select {
 		case c := <-peer.Channels():
-			if c.Label != link.LabelADB {
-				// Only adb: a channel for anything else is closed unanswered.
+			switch c.Label {
+			case link.LabelADB:
+				conn, err := s.dialADB()
+				if err != nil {
+					s.logger.Printf("tunnel %s: adb: %v", req.Session[:8], err)
+					c.Close()
+					continue
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					toADB, fromADB := link.Bridge(c, conn, func() { last.Store(time.Now().UnixNano()) })
+					in.Add(toADB)
+					out.Add(fromADB)
+				}()
+			case remote.Label:
+				// A command run straight through this process, not adbd, so the owner can still reach the device
+				// (to restart a wedged adbd, say) when adb itself is down.
+				s.logger.Printf("tunnel %s: command channel", req.Session[:8])
+				last.Store(time.Now().UnixNano())
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := remote.Serve(c); err != nil {
+						s.logger.Printf("tunnel %s: command: %v", req.Session[:8], err)
+					}
+				}()
+			default:
+				// A channel for anything else is closed unanswered.
 				s.logger.Printf("tunnel %s: channel %q refused", req.Session[:8], c.Label)
 				c.Close()
-				continue
 			}
-			conn, err := s.dialADB()
-			if err != nil {
-				s.logger.Printf("tunnel %s: adb: %v", req.Session[:8], err)
-				c.Close()
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				toADB, fromADB := link.Bridge(c, conn, func() { last.Store(time.Now().UnixNano()) })
-				in.Add(toADB)
-				out.Add(fromADB)
-			}()
 		case <-peer.Done():
 			// The copies end once the connection is closed; they are waited for briefly, never without limit.
 			peer.Close()
