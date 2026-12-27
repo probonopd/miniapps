@@ -220,6 +220,10 @@ Rules:
   marks as the device's (`device` true) (minitv's `<device>/status` "offline"); it is kept in `will.json` in the service's
   directory, so that it is in place from the first connect after a start. A client's own will is published by the
   gateway when that client disconnects without `bye`.
+  The device's client id is the same at every start (it ends in a hash of the device key): after a reboot the
+  broker drops the connection from before it when the new one logs in, and sends its will then, before minitv
+  reports "online". With a new id at every start the will came when the old connection's keep-alive ran out, over
+  the "online", and the status stayed "offline" while the device worked.
 - **No queue**: while the broker is away, `pub` fails (ack with ok false); clients keep their state and send it
   again on `state` connected. Retained messages carry the state across.
 - **Failure isolation**: each client is served by its own goroutine, which recovers from a panic and closes only

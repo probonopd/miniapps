@@ -251,12 +251,15 @@ func (s *Service) Run(ctx context.Context) error {
 	for uid, name := range s.appUIDs {
 		s.logger.Printf("gateway: %s (uid %d) may connect", name, uid)
 	}
-	if err := s.connect(); err != nil {
-		return err
-	}
+	// Before the broker connection: a second service started by mistake fails here. With the device's client id it
+	// would otherwise throw the running service's connection out first.
 	ln, err := net.Listen("unix", GatewayAddress)
 	if err != nil {
 		return fmt.Errorf("gateway: %w", err)
+	}
+	if err := s.connect(); err != nil {
+		ln.Close()
+		return err
 	}
 	go func() {
 		<-ctx.Done()
@@ -278,7 +281,8 @@ func (s *Service) connect() error {
 		}
 	}
 	cl, err := broker.ConnectWith(s.cfg.Broker, "minitunnel-device", broker.Options{
-		Will: will,
+		Will:     will,
+		Instance: s.instance(),
 		OnConnect: func(cl *broker.Client) {
 			if err := cl.Subscribe(s.cfg.Broker.Requests(), s.request); err != nil {
 				s.logger.Printf("subscribe: %v", err)
@@ -298,6 +302,13 @@ func (s *Service) connect() error {
 	s.client = cl
 	s.clientMu.Unlock()
 	return nil
+}
+
+// instance names this device in its broker client id (broker.Options.Instance): from its key, which no other
+// device has and which stays over reboots and updates.
+func (s *Service) instance() string {
+	sum := sha256.Sum256(s.PublicKey())
+	return hex.EncodeToString(sum[:4])
 }
 
 func (s *Service) conn() *broker.Client {

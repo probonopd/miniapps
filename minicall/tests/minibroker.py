@@ -14,8 +14,10 @@ import asyncio, base64, hashlib, struct, sys
 
 
 class Client:
-	def __init__(self, write):
+	def __init__(self, write, close):
 		self.write = write
+		self.close = close
+		self.id = ''
 		self.subs = []
 		self.will = None
 
@@ -61,9 +63,9 @@ async def deliver(topic, payload, retain):
 			await c.write(publish_packet(topic, payload))
 
 
-async def session(read, write):
-	"""read(n) returns exactly n bytes or raises; write(bytes) sends one packet."""
-	c = Client(write)
+async def session(read, write, close):
+	"""read(n) returns exactly n bytes or raises; write(bytes) sends one packet; close() drops the connection."""
+	c = Client(write, close)
 	clients.add(c)
 	clean = False
 	try:
@@ -83,7 +85,15 @@ async def session(read, write):
 				flags = body[p]
 				p += 3
 				ln = struct.unpack('>H', body[p:p + 2])[0]
+				c.id = body[p + 2:p + 2 + ln].decode()
 				p += 2 + ln
+				# A client id is held by one connection (MQTT-3.1.4-2): the older one is dropped, and as it gave no
+				# goodbye, its will goes out now, before anything the new connection publishes.
+				for old in [o for o in clients if o is not c and o.id and o.id == c.id]:
+					will, old.will = old.will, None
+					if will:
+						await deliver(*will)
+					old.close()
 				if flags & 0x04:
 					ln = struct.unpack('>H', body[p:p + 2])[0]
 					wt = body[p + 2:p + 2 + ln].decode()
@@ -130,7 +140,7 @@ async def tcp(reader, writer):
 	async def write(b):
 		writer.write(b)
 		await writer.drain()
-	await session(reader.readexactly, write)
+	await session(reader.readexactly, write, writer.close)
 	writer.close()
 
 
@@ -165,7 +175,7 @@ async def ws(reader, writer):
 			else bytes([0x82, 127]) + struct.pack('>Q', n)
 		writer.write(hdr + b)
 		await writer.drain()
-	await session(read, write)
+	await session(read, write, writer.close)
 	writer.close()
 
 
