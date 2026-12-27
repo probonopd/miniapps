@@ -10,6 +10,8 @@
 /* Both on the main thread. */
 @protocol FLCallMediaDelegate <NSObject>
 - (void)callMedia: (FLCallMedia *)media didDecodePicture: (NSBitmapImageRep *)picture;
+/** This computer's own camera picture, as the far end gets it (not mirrored). Never sent when watching only. */
+- (void)callMedia: (FLCallMedia *)media didCapturePicture: (NSBitmapImageRep *)picture;
 - (void)callMedia: (FLCallMedia *)media didFailWithProblem: (NSString *)problem;
 @end
 

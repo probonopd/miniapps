@@ -45,14 +45,55 @@ typedef struct
   volatile int shapeWidth;
   volatile int shapeHeight;
   volatile int picturePending;
+  volatile int ownPicturePending;
   int watchOnly;
   char camera[256];
 } FLMediaContext;
+
+/* The far end's picture is drawn as large as the window, this computer's own only as an inset: twice the
+   inset's width keeps it sharp on a dense screen without converting the whole camera picture. */
+static const int FLOwnPictureWidth = 352;
 
 @interface FLCallMedia (Threads)
 - (void)serve: (NSNumber *)which;
 - (void)report: (NSString *)problem;
 @end
+
+static void FLDeliver(FLCallMedia *media, SEL selector, id object)
+{
+  /* A sheet or a menu being tracked must not freeze the picture. */
+  [media performSelectorOnMainThread: selector
+                          withObject: object
+                       waitUntilDone: NO
+                               modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                                               NSEventTrackingRunLoopMode, nil]];
+}
+
+static NSBitmapImageRep *FLPictureFromFrame(struct SwsContext **scaler, const AVFrame *frame, int width, int height)
+{
+  NSBitmapImageRep *picture = AUTORELEASE([[NSBitmapImageRep alloc]
+    initWithBitmapDataPlanes: NULL
+                  pixelsWide: width
+                  pixelsHigh: height
+               bitsPerSample: 8
+             samplesPerPixel: 3
+                    hasAlpha: NO
+                    isPlanar: NO
+              colorSpaceName: NSDeviceRGBColorSpace
+                 bytesPerRow: width * 3
+                bitsPerPixel: 24]);
+  uint8_t *planes[4] = { [picture bitmapData], NULL, NULL, NULL };
+  int strides[4] = { (int)[picture bytesPerRow], 0, 0, 0 };
+
+  *scaler = sws_getCachedContext(*scaler, frame->width, frame->height, frame->format, width, height,
+                                 AV_PIX_FMT_RGB24, SWS_FAST_BILINEAR, NULL, NULL, NULL);
+  if (*scaler == NULL || planes[0] == NULL)
+    {
+      return nil;
+    }
+  sws_scale(*scaler, (const uint8_t * const *)frame->data, frame->linesize, 0, frame->height, planes, strides);
+  return picture;
+}
 
 static BOOL
 FLReadFull(int fd, void *buffer, size_t length)
@@ -336,33 +377,12 @@ FLServeDisplay(FLCallMedia *media, FLMediaContext *ctx, int fd)
               if (!ctx->picturePending && frame->width > 0 && frame->height > 0)
                 {
                   NSAutoreleasePool *pool = [NSAutoreleasePool new];
-                  NSBitmapImageRep *picture = AUTORELEASE([[NSBitmapImageRep alloc]
-                    initWithBitmapDataPlanes: NULL
-                                  pixelsWide: frame->width
-                                  pixelsHigh: frame->height
-                               bitsPerSample: 8
-                             samplesPerPixel: 3
-                                    hasAlpha: NO
-                                    isPlanar: NO
-                              colorSpaceName: NSDeviceRGBColorSpace
-                                 bytesPerRow: frame->width * 3
-                                bitsPerPixel: 24]);
-                  uint8_t *planes[4] = { [picture bitmapData], NULL, NULL, NULL };
-                  int strides[4] = { (int)[picture bytesPerRow], 0, 0, 0 };
+                  NSBitmapImageRep *picture = FLPictureFromFrame(&scaler, frame, frame->width, frame->height);
 
-                  scaler = sws_getCachedContext(scaler, frame->width, frame->height, frame->format,
-                                                frame->width, frame->height, AV_PIX_FMT_RGB24,
-                                                SWS_FAST_BILINEAR, NULL, NULL, NULL);
-                  if (scaler != NULL && planes[0] != NULL)
+                  if (picture != nil)
                     {
-                      sws_scale(scaler, (const uint8_t * const *)frame->data, frame->linesize, 0, frame->height,
-                                planes, strides);
                       ctx->picturePending = 1;
-                      [media performSelectorOnMainThread: @selector(deliverPicture:)
-                                              withObject: picture
-                                           waitUntilDone: NO
-                                                   modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
-                                                                   NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil]];
+                      FLDeliver(media, @selector(deliverPicture:), picture);
                     }
                   RELEASE(pool);
                 }
@@ -414,6 +434,7 @@ FLServeCamera(FLCallMedia *media, FLMediaContext *ctx, int fd)
   AVPacket *packet = av_packet_alloc(), *coded = av_packet_alloc();
   AVFrame *raw = av_frame_alloc(), *planar = av_frame_alloc(), *cut = av_frame_alloc();
   struct SwsContext *scaler = NULL;
+  struct SwsContext *ownScaler = NULL;
   NSString *problem = nil;
   char text[64];
   int width, height, cropWidth, cropHeight, fps;
@@ -558,6 +579,20 @@ FLServeCamera(FLCallMedia *media, FLMediaContext *ctx, int fd)
           cut->linesize[1] = planar->linesize[1];
           cut->linesize[2] = planar->linesize[2];
           cut->pts = count++;
+          /* What the far end gets is what is shown here: the same cut, taken before it is coded. */
+          if (!ctx->ownPicturePending)
+            {
+              NSAutoreleasePool *pool = [NSAutoreleasePool new];
+              int ownWidth = MIN(FLOwnPictureWidth, cropWidth);
+              NSBitmapImageRep *picture = FLPictureFromFrame(&ownScaler, cut, ownWidth, ownWidth * cropHeight / cropWidth);
+
+              if (picture != nil)
+                {
+                  ctx->ownPicturePending = 1;
+                  FLDeliver(media, @selector(deliverOwnPicture:), picture);
+                }
+              RELEASE(pool);
+            }
           cut->pict_type = key ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
           key = NO;
           if (avcodec_send_frame(encoder, cut) < 0)
@@ -587,6 +622,7 @@ done:
     }
   av_dict_free(&options);
   sws_freeContext(scaler);
+  sws_freeContext(ownScaler);
   av_frame_free(&raw);
   av_frame_free(&planar);
   av_frame_free(&cut);
@@ -813,6 +849,17 @@ done:
     {
       [_delegate callMedia: self didDecodePicture: picture];
       ctx->picturePending = 0;
+    }
+}
+
+- (void)deliverOwnPicture: (NSBitmapImageRep *)picture
+{
+  FLMediaContext *ctx = _context;
+
+  if (ctx != NULL)
+    {
+      [_delegate callMedia: self didCapturePicture: picture];
+      ctx->ownPicturePending = 0;
     }
 }
 

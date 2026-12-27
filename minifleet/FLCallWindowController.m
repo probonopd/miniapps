@@ -13,6 +13,9 @@ NSString * const FLCallWindowDidCloseNotification = @"FLCallWindowDidCloseNotifi
 
 /* 16:9, the shape asked of the device's camera (FLCall's screen). */
 static const CGFloat FLCallPictureWidth = 800.0;
+/* The same place and size as in the minicall app, so that both ends look alike. */
+static const CGFloat FLCallOwnPictureWidth = 176.0;
+static const CGFloat FLCallOwnPictureMargin = 12.0;
 static const CGFloat FLCallPictureHeight = 450.0;
 /* minicall's default STUN server (Settings.java). */
 static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
@@ -22,6 +25,7 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)dealloc
 {
   RELEASE(_picture);
+  RELEASE(_ownPicture);
   [super dealloc];
 }
 
@@ -33,6 +37,12 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)setPicture: (NSBitmapImageRep *)picture
 {
   ASSIGN(_picture, picture);
+  [self setNeedsDisplay: YES];
+}
+
+- (void)setOwnPicture: (NSBitmapImageRep *)picture
+{
+  ASSIGN(_ownPicture, picture);
   [self setNeedsDisplay: YES];
 }
 
@@ -49,6 +59,22 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 
       [_picture drawInRect: NSMakeRect(floor((NSWidth(bounds) - size.width) / 2), floor((NSHeight(bounds) - size.height) / 2),
                                        size.width, size.height)];
+    }
+  if (_ownPicture != nil && [_ownPicture pixelsWide] > 0 && [_ownPicture pixelsHigh] > 0)
+    {
+      CGFloat height = floor(FLCallOwnPictureWidth * [_ownPicture pixelsHigh] / [_ownPicture pixelsWide]);
+      NSRect inset = NSMakeRect(NSMaxX(bounds) - FLCallOwnPictureMargin - FLCallOwnPictureWidth,
+                                NSMaxY(bounds) - FLCallOwnPictureMargin - height, FLCallOwnPictureWidth, height);
+      NSAffineTransform *mirror = [NSAffineTransform transform];
+
+      /* Shown as in a mirror, which is how people know their own face and which makes moving into the picture
+         natural; the far end gets it the right way round. */
+      [mirror translateXBy: NSMinX(inset) + NSMaxX(inset) yBy: 0];
+      [mirror scaleXBy: -1 yBy: 1];
+      [NSGraphicsContext saveGraphicsState];
+      [mirror concat];
+      [_ownPicture drawInRect: inset];
+      [NSGraphicsContext restoreGraphicsState];
     }
 }
 
@@ -320,6 +346,11 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)callMedia: (FLCallMedia *)media didDecodePicture: (NSBitmapImageRep *)picture
 {
   [_view setPicture: picture];
+}
+
+- (void)callMedia: (FLCallMedia *)media didCapturePicture: (NSBitmapImageRep *)picture
+{
+  [_view setOwnPicture: picture];
 }
 
 - (void)callMedia: (FLCallMedia *)media didFailWithProblem: (NSString *)problem

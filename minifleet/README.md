@@ -49,7 +49,8 @@ A tab appears only where the device has something for it.
 "From here:" in the Now tab and the Device menu call a device's call app ([minicall](../minicall/)) as another
 minicall device would: **Call** is a video call with this computer's camera and microphone, **Babyphone** shows the
 device's camera and plays its microphone while nothing of this computer is sent and nothing changes on the
-device's screen. One call at a time, in a window of its own; devices cannot call this computer.
+device's screen. One call at a time, in a window of its own; devices cannot call this computer. In a call, the
+picture this computer sends is shown mirrored in the window's top right corner, as in the minicall app.
 
 - A device takes both only from contacts it knows. Device > Set Up Calls... shows the two lines for its
   `minicall.conf` (or `/sdcard/minicall-add.conf`): `contact=NAME=mqtt:TOPIC` and `babyphone-key=NAME KEY`. Name and

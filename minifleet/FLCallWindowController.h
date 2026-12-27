@@ -16,8 +16,11 @@ extern NSString * const FLCallWindowDidCloseNotification;
 @interface FLCallView : NSView
 {
   NSBitmapImageRep *_picture;
+  NSBitmapImageRep *_ownPicture;
 }
 - (void)setPicture: (NSBitmapImageRep *)picture;
+/** Drawn mirrored in the top right corner, over the far end's picture. */
+- (void)setOwnPicture: (NSBitmapImageRep *)picture;
 @end
 
 /**
