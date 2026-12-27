@@ -67,6 +67,17 @@ final class TvDialogs {
 			}
 		});
 		col.addView(back, bigButton());
+		col.addView(label(Tv.w("Fernbedienung", "Remote control")));
+		col.addView(remote(tv, "Radio", "cmd/radio", Ui.BLUE), bigButton());
+		col.addView(pair(remote(tv, Tv.w("\u25C0 Sender", "\u25C0 Station"), "cmd/radio-prev", Ui.GRAY),
+				remote(tv, Tv.w("Sender \u25B6", "Station \u25B6"), "cmd/radio-next", Ui.GRAY)));
+		col.addView(pair(remote(tv, Tv.w("Leiser -", "Quieter -"), "cmd/volume-down", Ui.GRAY),
+				remote(tv, Tv.w("Lauter +", "Louder +"), "cmd/volume-up", Ui.GRAY)));
+		col.addView(pair(remote(tv, "Standby", "cmd/standby", Ui.GRAY),
+				remote(tv, Tv.w("Aufwecken", "Wake"), "cmd/wake", Ui.GRAY)));
+		Button powerMore = Ui.button(activity, Tv.w("Ausschalten ...", "Power ..."), Ui.RED, 22);
+		powerMore.setOnClickListener(v -> powerMenu(tv));
+		col.addView(powerMore, bigButton());
 		end = Ui.button(activity, Tv.w("Nachricht löschen", "Clear message"), Ui.BLUE, 22);
 		end.setOnClickListener(v -> {
 			// An empty message clears the one on the TV: its text and its voice. Harmless when there is none.
@@ -392,6 +403,81 @@ final class TvDialogs {
 		private void paint() {
 			for (int i = 0; i < buttons.size(); i++) buttons.get(i).setBackground(Ui.rounded(activity, i == selected ? Ui.BLUE : Ui.GRAY));
 		}
+	}
+
+	/** A remote-control button that sends one command to the TV and says so briefly. */
+	private Button remote(Tv tv, String text, String command, int color) {
+		Button b = Ui.button(activity, text, color, 20);
+		b.setOnClickListener(v -> {
+			if (sendCmd(tv, command, "")) {
+				Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
+			}
+		});
+		return b;
+	}
+
+	/** Two buttons side by side, each half the width, at the big-button height. */
+	private LinearLayout pair(View left, View right) {
+		LinearLayout row = new LinearLayout(activity);
+		row.setOrientation(LinearLayout.HORIZONTAL);
+		LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 72));
+		rowParams.setMargins(0, Ui.dp(activity, 12), 0, 0);
+		row.setLayoutParams(rowParams);
+		LinearLayout.LayoutParams leftHalf = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+		left.setLayoutParams(leftHalf);
+		LinearLayout.LayoutParams rightHalf = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+		rightHalf.setMargins(Ui.dp(activity, 12), 0, 0, 0);
+		right.setLayoutParams(rightHalf);
+		row.addView(left);
+		row.addView(right);
+		return row;
+	}
+
+	/** The drastic power actions, kept off the main screen so they are not hit by accident; each asks first. */
+	private void powerMenu(Tv tv) {
+		LinearLayout col = column();
+		col.addView(title(Tv.w("Ausschalten", "Power")));
+		Dialog d = dialog(col);
+		col.addView(powerItem(tv, d, Tv.w("Tiefschlaf (Netz aus)", "Deep standby (no network)"),
+				Tv.w("In den Tiefschlaf? Das Ger\u00e4t ist dann nicht mehr \u00fcber das Netz erreichbar.",
+						"Deep standby? The TV can no longer be reached over the network."), "cmd/deep-standby"));
+		col.addView(powerItem(tv, d, Tv.w("Ausschalten", "Power off"),
+				Tv.w("Das Ger\u00e4t ausschalten?", "Switch the TV off?"), "cmd/power-off"));
+		col.addView(powerItem(tv, d, Tv.w("Neu starten", "Restart"),
+				Tv.w("Das Ger\u00e4t neu starten?", "Restart the TV?"), "cmd/reboot"));
+		Button cancel = Ui.button(activity, Tv.w("Abbrechen", "Cancel"), Ui.GRAY, 22);
+		cancel.setOnClickListener(v -> d.dismiss());
+		col.addView(cancel, bigButton());
+		d.show();
+	}
+
+	private Button powerItem(Tv tv, Dialog parent, String text, String question, String command) {
+		Button b = Ui.button(activity, text, Ui.RED, 22);
+		b.setOnClickListener(v -> confirm(question, () -> {
+			if (sendCmd(tv, command, "")) {
+				Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
+				parent.dismiss();
+			}
+		}));
+		return b;
+	}
+
+	/** A yes/no the family must answer before a drastic action. */
+	private void confirm(String question, Runnable yes) {
+		LinearLayout col = column();
+		col.addView(title(question));
+		Dialog d = dialog(col);
+		Button ok = Ui.button(activity, Tv.w("Ja", "Yes"), Ui.RED, 22);
+		ok.setOnClickListener(v -> {
+			d.dismiss();
+			yes.run();
+		});
+		col.addView(ok, bigButton());
+		Button no = Ui.button(activity, Tv.w("Nein", "No"), Ui.GRAY, 22);
+		no.setOnClickListener(v -> d.dismiss());
+		col.addView(no, bigButton());
+		d.show();
 	}
 
 	private LinearLayout column() {
