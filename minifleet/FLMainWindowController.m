@@ -729,11 +729,6 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   [_nowPane requestPowerAction: @"standby"];
 }
 
-- (void)wake: (id)sender
-{
-  [_nowPane requestPowerAction: @"wake"];
-}
-
 - (void)selectTab: (id)sender
 {
   if ([sender tag] < [_tabs numberOfTabViewItems])
@@ -774,7 +769,7 @@ static const NSTimeInterval FLClockSeconds = 20.0;
     {
       return [self isConnected] && [[self selectedDevice] reachableCallTopic] != nil && ![_callWindow isActive];
     }
-  if (sel_isEqual(action, @selector(standby:)) || sel_isEqual(action, @selector(wake:)))
+  if (sel_isEqual(action, @selector(standby:)))
     {
       return tv != nil && [self isConnected];
     }

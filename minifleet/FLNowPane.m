@@ -122,7 +122,7 @@
   NSMutableArray *power = [NSMutableArray array];
   NSArray *actions = [FLCommand powerActions];
   /* In the order of +powerActions. The last three get an ellipsis: they ask before they act. */
-  NSArray *titles = [NSArray arrayWithObjects: _(@"Standby"), _(@"Wake"), _(@"Deep Standby..."),
+  NSArray *titles = [NSArray arrayWithObjects: _(@"Standby"), _(@"Deep Standby..."),
                              _(@"Power Off..."), _(@"Restart..."), nil];
   NSUInteger i;
 
@@ -457,7 +457,7 @@
   [_callHere setEnabled: [_host isConnected] && [_device reachableCallTopic] != nil];
   [_home setEnabled: live];
   [_reloadPlaylist setEnabled: live];
-  /* Power is the agent's business, not the TV app's: Wake must work exactly when the TV says nothing. */
+  /* Power is the agent's business, not the TV app's: it must work exactly when the TV says nothing. */
   for (i = 0; i < [_powerButtons count]; i++)
     {
       [[_powerButtons objectAtIndex: i] setEnabled: [_host isConnected] && _device != nil];
@@ -635,9 +635,9 @@
   NSAlert *alert;
   NSString *name = [_device displayName];
 
-  if ([action isEqualToString: @"standby"] || [action isEqualToString: @"wake"])
+  if ([action isEqualToString: @"standby"])
     {
-      /* Both can be undone from here, so they need no question. */
+      /* Standby can be undone from here, so it needs no question. */
       [self sendPowerAction: action];
       return;
     }
