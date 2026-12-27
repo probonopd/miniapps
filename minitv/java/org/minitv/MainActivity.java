@@ -543,6 +543,11 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			turnOff();
 			return;
 		}
+		// cmd/off: the power button, pressed from afar.
+		if (intent.hasExtra("power_off")) {
+			powerOff();
+			return;
+		}
 		// A message is shown even in standby, on the dark screen and without starting the TV; the screen goes dark
 		// again when it ends (the "gone" callback). Everything else asks for the TV, so it comes on first.
 		boolean message = intent.hasExtra("message_json") || intent.hasExtra("message");
@@ -595,6 +600,15 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 		if (intent.hasExtra("radio_step")) {
 			radioStep(intent.getIntExtra("radio_step", 1));
+			return;
+		}
+		if (intent.hasExtra("radio_station")) {
+			// MqttService only sends a station that has a heart; it can have lost it since.
+			Radio.Item station = Radio.station(favorites.list(), intent.getStringExtra("radio_station"));
+			if (station != null) {
+				if (!radioOn()) toRadio();
+				chooseStation(station);
+			}
 			return;
 		}
 		if (!intent.hasCategory(Intent.CATEGORY_HOME)) return;
@@ -1663,6 +1677,7 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		resetAnimation(footer);
 		Log.i("minitv", "tune channel " + channel + " at " + SystemClock.elapsedRealtime() + " ms since boot");
 		radio.setVisibility(radioOn() ? View.VISIBLE : View.GONE);
+		MqttService.stationChanged(radioOn() ? prefs.getString("radio", null) : null, radioOn() ? stationName() : null);
 		if (radioOn()) showPower(0);
 		else hidePower.run();
 		if (radioOn()) {
@@ -1768,8 +1783,17 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		channelTo(index);
 	}
 
+	/** The name of the station chosen last; one chosen before names were kept is looked up among the hearts. */
+	private String stationName() {
+		String name = prefs.getString("radio_name", null);
+		if (name != null) return name;
+		Radio.Item station = Radio.station(favorites.list(), prefs.getString("radio", null));
+		return station == null ? null : station.name;
+	}
+
 	private void chooseStation(Radio.Item station) {
-		prefs.edit().putString("radio", station.id).apply();
+		// The name too: MQTT tells which station plays, and a station need not have a heart to be chosen.
+		prefs.edit().putString("radio", station.id).putString("radio_name", station.name).apply();
 		asHls = false;
 		lightScreen();
 		tune();

@@ -44,6 +44,8 @@ public class MqttService extends Service {
 	// What MainActivity reports; published as <base>/state.
 	private static volatile MqttService instance;
 	private static volatile String channelName = "";
+	// The radio station that plays (its TuneIn id and its name); both empty when none does.
+	private static volatile String stationId = "", station = "";
 	private static volatile boolean picture;
 	// Standby (soft-off): "Ausschalten"/the power button stop the program and darken the screen while the device
 	// stays on and online. A real power-down is not this; it shows as the status topic going offline (the last will).
@@ -181,6 +183,22 @@ public class MqttService extends Service {
 		if (s != null) s.scheduleState();
 	}
 
+	/** Called when the stations with a heart change (Favorites): radio/stations follows. */
+	static void stationsChanged() {
+		MqttService s = instance;
+		if (s != null) s.worker.execute(s::publishStations);
+	}
+
+	/** Called when the radio plays a station, or none (null: nothing chosen yet, or not on the radio). */
+	static void stationChanged(String id, String name) {
+		String newId = id == null ? "" : id, newName = name == null ? "" : name;
+		if (newId.equals(stationId) && newName.equals(station)) return;
+		stationId = newId;
+		station = newName;
+		MqttService s = instance;
+		if (s != null) s.scheduleState();
+	}
+
 	/** Called when the TV enters standby ("Ausschalten") or leaves it (state "power": on/standby). */
 	static void standbyChanged(boolean inStandby) {
 		if (inStandby == standby) {
@@ -286,6 +304,7 @@ public class MqttService extends Service {
 		worker.execute(this::publishDiscovery);
 		worker.execute(this::publishPlaylist);
 		worker.execute(this::publishConfig);
+		worker.execute(this::publishStations);
 		client.subscribe(cfg.topic + "/set/#");
 		client.subscribe(cfg.topic + "/cmd/#");
 		publishState();
@@ -302,6 +321,14 @@ public class MqttService extends Service {
 		publish("errors", e.toString(), false);
 		prefs.edit().putString("last_error", e.toString()).apply();
 		scheduleState();
+	}
+
+	/**
+	 * radio/stations, retained: the stations with a heart, [{"id","name"}], which cmd/radio takes. Read from where
+	 * they are kept, so that the list is there also when the TV has not run since the device started.
+	 */
+	private void publishStations() {
+		publish("radio/stations", Radio.stationsJson(new Favorites(this).list()), true);
 	}
 
 	private void flushErrors() {
@@ -492,7 +519,9 @@ public class MqttService extends Service {
 	private String online(String previousStop) {
 		try {
 			return new JSONObject().put("state", "online").put("since", since).put("previous_stop", previousStop)
-					.put("url", cfg.url).put("shell", cfg.shell).put("jitsi", cfg.jitsi).put("speech", cfg.speech).toString();
+					.put("url", cfg.url).put("shell", cfg.shell).put("jitsi", cfg.jitsi).put("speech", cfg.speech)
+					// cmd/off and cmd/on are understood (apps that steer the device show their buttons by this).
+					.put("off", true).toString();
 		} catch (JSONException e) {
 			return "{\"state\":\"online\"}";
 		}
@@ -531,6 +560,7 @@ public class MqttService extends Service {
 			boolean reportedPicture = !standby && picture;
 			String reportedScreen = standby ? "standby" : screen;
 			JSONObject o = new JSONObject().put("channel", reportedChannel).put("picture", reportedPicture).put("screen", reportedScreen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
+					.put("station", standby ? "" : station).put("station_id", standby ? "" : stationId)
 					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("power", standby ? "standby" : "on").put("tv", MainActivity.running && !standby)
 					.put("display", interactive() ? "on" : "off")
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
@@ -627,9 +657,36 @@ public class MqttService extends Service {
 				// Leave whatever app is in front (a YouTube video) and come back to the TV, where it was.
 				send(new Intent());
 				break;
-			case "cmd/radio":
-				// The radio channel every playlist has; cmd/home goes back to the TV.
-				send(new Intent().putExtra("radio", true));
+			case "cmd/radio": {
+				// The radio channel every playlist has; cmd/home goes back to the TV. With a station of
+				// radio/stations (its id or its name) that station plays.
+				if (payload.trim().isEmpty()) {
+					send(new Intent().putExtra("radio", true));
+					break;
+				}
+				Radio.Item wanted = Radio.station(new Favorites(this).list(), payload);
+				if (wanted == null) {
+					result(command, false, "not one of radio/stations");
+				} else {
+					send(new Intent().putExtra("radio_station", wanted.id));
+					result(command, true, wanted.name);
+				}
+				break;
+			}
+			case "cmd/off":
+				// What the red power button on the screen does: the program stops and the display darkens.
+				if (MainActivity.running) {
+					send(new Intent().putExtra("power_off", true));
+					result(command, true, "off");
+				} else {
+					// Starting the TV to turn it off would light the screen for nothing.
+					result(command, true, "the TV is not running");
+				}
+				break;
+			case "cmd/on":
+				// Any start of the TV turns it on again; this one asks for nothing else.
+				send(new Intent());
+				result(command, true, "on");
 				break;
 			case "cmd/radio-next":
 				send(new Intent().putExtra("radio_step", 1));

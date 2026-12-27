@@ -76,6 +76,30 @@ final class Radio {
 		}
 	}
 
+	/** The stations for MQTT (radio/stations): id and name of each, in their order. */
+	static String stationsJson(List<Item> stations) {
+		JSONArray a = new JSONArray();
+		try {
+			for (Item s : stations) a.put(new JSONObject().put("id", s.id).put("name", s.name));
+		} catch (JSONException e) {
+			// put only throws for numbers that are not finite.
+			throw new IllegalStateException(e);
+		}
+		return a.toString();
+	}
+
+	/** The station a command means: by its id, else by its name in any case; null when it is none of them. */
+	static Item station(List<Item> stations, String idOrName) {
+		String wanted = idOrName == null ? "" : idOrName.trim();
+		for (Item s : stations) {
+			if (s.id.equals(wanted)) return s;
+		}
+		for (Item s : stations) {
+			if (!wanted.isEmpty() && s.name.equalsIgnoreCase(wanted)) return s;
+		}
+		return null;
+	}
+
 	interface Callback<T> {
 		/** On a background thread; null when it did not work (the reason is in the log, the caller reports it). */
 		void done(T result);

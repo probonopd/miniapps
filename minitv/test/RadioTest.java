@@ -71,6 +71,18 @@ public class RadioTest {
 		for (File f : dir.listFiles()) f.delete();
 		dir.delete();
 
+		// What MQTT tells about the stations with a heart, and which of them a command means.
+		java.util.List<Radio.Item> hearts = new java.util.ArrayList<>();
+		hearts.add(new Radio.Item("s1", "One FM", "http://logo.invalid/1.png", null));
+		hearts.add(new Radio.Item("s2", "Two \"Live\"", "", null));
+		check("stations: id and name of each, in order, nothing else",
+				Radio.stationsJson(hearts).equals("[{\"id\":\"s1\",\"name\":\"One FM\"},{\"id\":\"s2\",\"name\":\"Two \\\"Live\\\"\"}]"));
+		check("stations: none is an empty list", Radio.stationsJson(new java.util.ArrayList<>()).equals("[]"));
+		check("station: found by its id", Radio.station(hearts, "s2") == hearts.get(1));
+		check("station: found by its name, any case", Radio.station(hearts, " one fm ") == hearts.get(0));
+		check("station: an id wins over a name", Radio.station(hearts, "s1") == hearts.get(0));
+		check("station: unknown is none", Radio.station(hearts, "s3") == null && Radio.station(hearts, "") == null);
+
 		System.out.println(failures == 0 ? "all passed" : failures + " failed");
 		if (failures > 0) System.exit(1);
 	}
