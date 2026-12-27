@@ -79,10 +79,12 @@ CALL_SIGNER ?= ../minitunnel/build/minitunnel
 
 include $(GNUSTEP_MAKEFILES)/application.make
 
-$(CALL_SIGNER):
+# Asked every time: only minitunnel's own makefile knows whether its sources changed.
+.PHONY: call-signer
+call-signer:
 	$(MAKE) -C ../minitunnel build/minitunnel
 
-after-Fleet-all:: $(CALL_SIGNER)
+after-Fleet-all:: call-signer
 	$(ECHO_NOTHING)cp -f $(CALL_SIGNER) $(APP_NAME).app/Resources/minitunnel$(END_ECHO)
 	$(ECHO_NOTHING)if [ -x $(CALL_ENGINE) ]; then \
 	  cp -f $(CALL_ENGINE) $(APP_NAME).app/Resources/minicall-helper; \
