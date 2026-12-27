@@ -140,6 +140,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 	// The radio channel: TuneIn's stations to touch. A newer tune raises radioRequest, so that the answer of an
 	// older request (a station list, a stream address) is dropped.
 	private RadioView radio;
+	// Shared with the radio view so a station picked from a phone (cmd/radio-next/prev) steps the same hearts.
+	private Favorites favorites;
 	private int radioRequest;
 	// Ends the TV with one touch: always on the radio and with the channel list, for a few seconds after a touch on
 	// the picture (it would cover the picture otherwise). Not on a TV set: see showPower.
@@ -311,7 +313,8 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 			}
 		});
 		root.addView(tvView, 1, new FrameLayout.LayoutParams(-1, -1));
-		radio = new RadioView(this, new Favorites(this), new RadioView.Listener() {
+		favorites = new Favorites(this);
+		radio = new RadioView(this, favorites, new RadioView.Listener() {
 			@Override
 			public void onStation(Radio.Item station) {
 				chooseStation(station);
@@ -584,6 +587,14 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		}
 		if (intent.hasExtra("reload")) {
 			reloadPlaylist();
+			return;
+		}
+		if (intent.hasExtra("radio")) {
+			toRadio();
+			return;
+		}
+		if (intent.hasExtra("radio_step")) {
+			radioStep(intent.getIntExtra("radio_step", 1));
 			return;
 		}
 		if (!intent.hasCategory(Intent.CATEGORY_HOME)) return;
@@ -1763,6 +1774,27 @@ public class MainActivity extends Activity implements Player.Listener, VideoCall
 		lightScreen();
 		tune();
 		scheduleNotice();
+	}
+
+	/** Steps to the next (+1) or previous (-1) favorite station, for a phone's station buttons; switches to the radio first. */
+	private void radioStep(int step) {
+		List<Radio.Item> list = favorites.list();
+		if (list.isEmpty()) {
+			return;
+		}
+		if (!radioOn()) {
+			toRadio();
+		}
+		String current = prefs.getString("radio", null);
+		int index = -1;
+		for (int i = 0; i < list.size(); i++) {
+			if (list.get(i).id.equals(current)) {
+				index = i;
+				break;
+			}
+		}
+		int next = ((index + step) % list.size() + list.size()) % list.size();
+		chooseStation(list.get(next));
 	}
 
 	/**

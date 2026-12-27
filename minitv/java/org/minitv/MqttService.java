@@ -1,6 +1,7 @@
 package org.minitv;
 
 import android.app.Service;
+import android.app.UiModeManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -8,10 +9,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.ByteArrayInputStream;
@@ -335,6 +338,26 @@ public class MqttService extends Service {
 					.put("unit_of_measurement", "%"));
 			entity(uid, "binary_sensor", "picture", new JSONObject().put("name", "Picture").put("icon", "mdi:image")
 					.put("state_topic", state).put("value_template", "{{ 'ON' if value_json.picture else 'OFF' }}"));
+			// TV power control. An app cannot drive the display or power the set itself, so these buttons only name
+			// the commands; the minitunnel power-agent on the host carries them out over its adb-shell tunnel.
+			// Shown only on a television (the Echo Show and the like keep the brightness-flag screen control).
+			// Standby is a plain display-off that stays on the network and can be woken again; deep standby is a
+			// true suspend that drops the network, so only the remote or CEC can wake it afterwards.
+			if (isTelevision()) {
+				entity(uid, "button", "standby", new JSONObject().put("name", "Standby").put("icon", "mdi:television-off")
+						.put("command_topic", cfg.topic + "/cmd/standby"));
+				entity(uid, "button", "wake", new JSONObject().put("name", "Wake").put("icon", "mdi:television")
+						.put("command_topic", cfg.topic + "/cmd/wake"));
+				entity(uid, "button", "deep_standby", new JSONObject().put("name", "Deep standby").put("icon", "mdi:power-sleep")
+						.put("command_topic", cfg.topic + "/cmd/deep-standby"));
+				entity(uid, "button", "power_off", new JSONObject().put("name", "Power off").put("icon", "mdi:power")
+						.put("command_topic", cfg.topic + "/cmd/power-off"));
+				entity(uid, "button", "reboot", new JSONObject().put("name", "Reboot").put("icon", "mdi:restart")
+						.put("device_class", "restart").put("command_topic", cfg.topic + "/cmd/reboot"));
+				entity(uid, "binary_sensor", "display", new JSONObject().put("name", "Display").put("icon", "mdi:television")
+						.put("device_class", "power").put("state_topic", state)
+						.put("value_template", "{{ 'ON' if value_json.display == 'on' else 'OFF' }}"));
+			}
 			String config = cfg.topic + "/config";
 			for (String[] sw : new String[][] { { "footer", "Footer" }, { "header", "Header" }, { "header_number", "Header with number" }, { "clock", "Clock" }, { "guide", "Programme guide" } }) {
 				entity(uid, "switch", sw[0], new JSONObject().put("name", sw[1]).put("entity_category", "config")
@@ -509,6 +532,7 @@ public class MqttService extends Service {
 			String reportedScreen = standby ? "standby" : screen;
 			JSONObject o = new JSONObject().put("channel", reportedChannel).put("picture", reportedPicture).put("screen", reportedScreen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
 					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("power", standby ? "standby" : "on").put("tv", MainActivity.running && !standby)
+					.put("display", interactive() ? "on" : "off")
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
 					.put("uptime_s", now / 1000)
 					.put("last_key_s_ago", lastKey == 0 ? JSONObject.NULL : (Object) ((now - lastKey) / 1000));
@@ -518,6 +542,25 @@ public class MqttService extends Service {
 		} catch (Exception e) {
 			Log.w("minitv", "mqtt state: " + e);
 		}
+	}
+
+	/** Whether the display is on now. On a TV this follows a real standby (display off) that the host sets, which
+	 *  the app's own "standby" flag does not, so the power state reported to Home Assistant stays truthful. */
+	private boolean interactive() {
+		PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+		return pm == null || pm.isInteractive();
+	}
+
+	/** Whether this device is a television. Real power control (standby/off/reboot) is offered only here; a device
+	 *  like the Echo Show keeps the brightness-flag screen control (cmd/screen) instead. */
+	private boolean isTelevision() {
+		UiModeManager ui = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+		if (ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+			return true;
+		}
+		PackageManager pm = getPackageManager();
+		return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+				|| pm.hasSystemFeature("android.hardware.type.television");
 	}
 
 	/**
@@ -583,6 +626,22 @@ public class MqttService extends Service {
 			case "cmd/home":
 				// Leave whatever app is in front (a YouTube video) and come back to the TV, where it was.
 				send(new Intent());
+				break;
+			case "cmd/radio":
+				// The radio channel every playlist has; cmd/home goes back to the TV.
+				send(new Intent().putExtra("radio", true));
+				break;
+			case "cmd/radio-next":
+				send(new Intent().putExtra("radio_step", 1));
+				break;
+			case "cmd/radio-prev":
+				send(new Intent().putExtra("radio_step", -1));
+				break;
+			case "cmd/volume-up":
+				stepVolume(5);
+				break;
+			case "cmd/volume-down":
+				stepVolume(-5);
 				break;
 			case "cmd/jitsi":
 				jitsi(payload);
@@ -991,12 +1050,19 @@ public class MqttService extends Service {
 		scheduleState();
 	}
 
+	/** One step up or down from the volume now, for the remote's +/- buttons. */
+	private void stepVolume(int delta) {
+		AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+		int max = Math.max(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 1);
+		setVolume(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max + delta);
+	}
+
 	/** Runs the command as this app's user, 30 s at most, and publishes exit code and the first 16 KB of output. */
 	private void shell(String command) {
 		shells.execute(() -> {
 			try {
 				Process p = new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start();
-				worker.schedule(p::destroyForcibly, SHELL_TIMEOUT_S, TimeUnit.SECONDS);
+				worker.schedule(p::destroy, SHELL_TIMEOUT_S, TimeUnit.SECONDS);
 				ByteArrayOutputStream out = new ByteArrayOutputStream();
 				try (InputStream in = p.getInputStream()) {
 					byte[] buffer = new byte[4096];
