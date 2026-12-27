@@ -59,6 +59,10 @@ On the device (started by init, or as root by a Magisk module with --uid and --g
   minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
 On a device without root (started by the minitunnel app):
   minitunnel serve --dir DIR --app
+
+On an Android TV, to work its power and volume without adb (the Android TV Remote v2 service it runs):
+  minitunnel atv pair HOST CERTFILE         pair with the TV (reads the on-screen code from stdin, writes CERTFILE)
+  minitunnel atv key HOST CERTFILE CODE...   send one or more key codes (e.g. 223 sleep, 224 wakeup, 24/25 volume)
 `
 
 func main() {
@@ -87,6 +91,10 @@ func main() {
 	case "sha256":
 		// For the device's update script: Android 7 has no sha256sum, and the new binary must not vouch for itself.
 		err = sha256File(os.Args[2:])
+	case "atv":
+		err = atvCmd(os.Args[2:])
+	case "localadb":
+		err = localAdbCmd(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:

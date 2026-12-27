@@ -5,6 +5,8 @@
     android:versionName="1.0">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- mDNS discovery of the device's own adbd (wireless debugging) for power and volume control. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- Only to delete /sdcard/mqtt.conf after its credentials have been moved into the private storage. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
@@ -31,6 +33,7 @@
         android:icon="@drawable/ic_tv"
         android:banner="@drawable/ic_tv"
         android:hardwareAccelerated="true"
+        android:extractNativeLibs="true"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

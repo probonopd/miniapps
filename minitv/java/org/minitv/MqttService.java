@@ -82,6 +82,8 @@ public class MqttService extends Service {
 	private SharedPreferences prefs;
 	private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
 	private final ExecutorService shells = Executors.newCachedThreadPool();
+	// Power and volume through the device's own adbd (wireless debugging), the only on-device route that may inject.
+	private Atv atv;
 	private ScheduledFuture<?> statePending;
 	private boolean stopped;
 	// Topics whose retained command this device just cleared: the empty message that comes back is not a command.
@@ -293,6 +295,7 @@ public class MqttService extends Service {
 			}
 		}, offline("connection lost (crash, power loss or network)", false));
 		instance = this;
+		atv = new Atv(this);
 		checkSchedule();
 		registerReceiver(shutdown, new IntentFilter(Intent.ACTION_SHUTDOWN));
 		client.start();
@@ -367,13 +370,11 @@ public class MqttService extends Service {
 					.put("state_topic", state).put("value_template", "{{ 'ON' if value_json.picture else 'OFF' }}"));
 			// TV power control. These buttons only name the commands; whatever carries them out runs on the TV itself.
 			// Shown only on a television (the Echo Show and the like keep the brightness-flag screen control).
-			// Standby is a plain display-off that stays on the network and can be woken again; deep standby is a
-			// true suspend that drops the network, so only the remote or CEC can wake it afterwards.
+			// Standby and deep standby both put the TV to sleep through its own adbd, which then goes unreachable, so
+			// there is no network wake: only the remote or CEC brings the TV back. Hence no "Wake" button.
 			if (isTelevision()) {
 				entity(uid, "button", "standby", new JSONObject().put("name", "Standby").put("icon", "mdi:television-off")
 						.put("command_topic", cfg.topic + "/cmd/standby"));
-				entity(uid, "button", "wake", new JSONObject().put("name", "Wake").put("icon", "mdi:television")
-						.put("command_topic", cfg.topic + "/cmd/wake"));
 				entity(uid, "button", "deep_standby", new JSONObject().put("name", "Deep standby").put("icon", "mdi:power-sleep")
 						.put("command_topic", cfg.topic + "/cmd/deep-standby"));
 				entity(uid, "button", "power_off", new JSONObject().put("name", "Power off").put("icon", "mdi:power")
@@ -694,10 +695,33 @@ public class MqttService extends Service {
 				send(new Intent().putExtra("radio_step", -1));
 				break;
 			case "cmd/volume-up":
-				stepVolume(5);
+				// The TV's own volume key over local adbd when available; the media stream otherwise.
+				if (atv.available()) {
+					atvKey(command, Atv.KEYCODE_VOLUME_UP);
+				} else {
+					stepVolume(5);
+				}
 				break;
 			case "cmd/volume-down":
-				stepVolume(-5);
+				if (atv.available()) {
+					atvKey(command, Atv.KEYCODE_VOLUME_DOWN);
+				} else {
+					stepVolume(-5);
+				}
+				break;
+			case "cmd/standby":
+				atvKey(command, Atv.KEYCODE_SLEEP);
+				break;
+			case "cmd/deep-standby":
+				// A deeper suspend than standby: ignores wakelocks and drops the network, so only the remote or CEC
+				// wakes it afterwards.
+				atvShell(command, "svc power forcesuspend");
+				break;
+			case "cmd/power-off":
+				atvShell(command, "svc power shutdown");
+				break;
+			case "cmd/reboot":
+				atvShell(command, "svc power reboot");
 				break;
 			case "cmd/jitsi":
 				jitsi(payload);
@@ -1104,6 +1128,30 @@ public class MqttService extends Service {
 		int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
 		audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.max(0, Math.min(100, percent)) * max / 100, 0);
 		scheduleState();
+	}
+
+	/** Sends a key to the TV's own remote service (standby, wake, volume) off the MQTT thread, and reports it. */
+	private void atvKey(String command, int keyCode) {
+		shells.execute(() -> {
+			try {
+				atv.key(keyCode);
+				result(command, true, "ok");
+			} catch (java.io.IOException e) {
+				result(command, false, e.getMessage());
+			}
+		});
+	}
+
+	/** Runs one shell command on the device through local adbd, off the MQTT thread, and reports the outcome. */
+	private void atvShell(String command, String shellCommand) {
+		shells.execute(() -> {
+			try {
+				atv.shell(shellCommand);
+				result(command, true, "ok");
+			} catch (java.io.IOException e) {
+				result(command, false, e.getMessage());
+			}
+		});
 	}
 
 	/** One step up or down from the volume now, for the remote's +/- buttons. */
