@@ -6,6 +6,7 @@
 package org.minicall;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
@@ -159,6 +160,8 @@ public final class CallActivity extends Activity implements CallService.Listener
 			finish();
 			return;
 		}
+		// An incoming call may have found the service without camera and microphone, see ForegroundActivity.
+		CallService.start(this, new Intent(this, CallService.class).setAction(CallService.ACTION_FOREGROUND));
 		s.setListener(this);
 		// The far camera starts at its own zoom each call; the pinch here drives it from 1x.
 		zoom = 1f;
