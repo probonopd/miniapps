@@ -16,6 +16,15 @@ static const CGFloat FLCallPictureWidth = 800.0;
 /* The same place and size as in the minicall app, so that both ends look alike. */
 static const CGFloat FLCallOwnPictureWidth = 176.0;
 static const CGFloat FLCallOwnPictureMargin = 12.0;
+/* Kept across calls: who finds the own picture distracting switches it off once. */
+static NSString * const FLCallShowOwnPictureKey = @"FLCallShowOwnPicture";
+
+static BOOL FLCallShowsOwnPicture(void)
+{
+  id stored = [[NSUserDefaults standardUserDefaults] objectForKey: FLCallShowOwnPictureKey];
+
+  return stored == nil || [stored boolValue];
+}
 static const CGFloat FLCallPictureHeight = 450.0;
 /* minicall's default STUN server (Settings.java). */
 static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
@@ -43,6 +52,15 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)setOwnPicture: (NSBitmapImageRep *)picture
 {
   ASSIGN(_ownPicture, picture);
+  if (_showsOwnPicture)
+    {
+      [self setNeedsDisplay: YES];
+    }
+}
+
+- (void)setShowsOwnPicture: (BOOL)shows
+{
+  _showsOwnPicture = shows;
   [self setNeedsDisplay: YES];
 }
 
@@ -60,7 +78,7 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
       [_picture drawInRect: NSMakeRect(floor((NSWidth(bounds) - size.width) / 2), floor((NSHeight(bounds) - size.height) / 2),
                                        size.width, size.height)];
     }
-  if (_ownPicture != nil && [_ownPicture pixelsWide] > 0 && [_ownPicture pixelsHigh] > 0)
+  if (_showsOwnPicture && _ownPicture != nil && [_ownPicture pixelsWide] > 0 && [_ownPicture pixelsHigh] > 0)
     {
       CGFloat height = floor(FLCallOwnPictureWidth * [_ownPicture pixelsHigh] / [_ownPicture pixelsWide]);
       NSRect inset = NSMakeRect(NSMaxX(bounds) - FLCallOwnPictureMargin - FLCallOwnPictureWidth,
@@ -131,6 +149,25 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
   [_mute setFrame: NSMakeRect(x, FL_SPACE_12 + 1, width, FL_CHECKBOX_HEIGHT)];
   [_mute setAutoresizingMask: NSViewMinXMargin];
   [root addSubview: _mute];
+
+  /* A babyphone sends no picture, so there is nothing to switch. */
+  if (![_call isBabyphone])
+    {
+      _ownPicture = AUTORELEASE([[NSButton alloc] initWithFrame: NSZeroRect]);
+      [_ownPicture setButtonType: NSSwitchButton];
+      [_ownPicture setTitle: _(@"Show My Picture")];
+      [_ownPicture setFont: [NSFont systemFontOfSize: 13]];
+      [_ownPicture setTarget: self];
+      [_ownPicture setAction: @selector(showOwnPicture:)];
+      [_ownPicture setState: FLCallShowsOwnPicture() ? NSOnState : NSOffState];
+      [_ownPicture sizeToFit];
+      width = NSWidth([_ownPicture frame]);
+      x -= FL_BUTTON_INTERSPACE + width;
+      [_ownPicture setFrame: NSMakeRect(x, FL_SPACE_12 + 1, width, FL_CHECKBOX_HEIGHT)];
+      [_ownPicture setAutoresizingMask: NSViewMinXMargin];
+      [root addSubview: _ownPicture];
+      [_view setShowsOwnPicture: FLCallShowsOwnPicture()];
+    }
 
   _status = [FLPane staticText: @"" small: NO inView: root];
   [_status setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, FL_SPACE_12 + 2, x - FL_SPACE_12 - FL_CONTENT_SIDE_MARGIN, FL_LABEL_HEIGHT)];
@@ -346,6 +383,14 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)callMedia: (FLCallMedia *)media didDecodePicture: (NSBitmapImageRep *)picture
 {
   [_view setPicture: picture];
+}
+
+- (void)showOwnPicture: (id)sender
+{
+  BOOL shows = [_ownPicture state] == NSOnState;
+
+  [[NSUserDefaults standardUserDefaults] setBool: shows forKey: FLCallShowOwnPictureKey];
+  [_view setShowsOwnPicture: shows];
 }
 
 - (void)callMedia: (FLCallMedia *)media didCapturePicture: (NSBitmapImageRep *)picture

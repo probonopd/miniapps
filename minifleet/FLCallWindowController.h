@@ -17,10 +17,12 @@ extern NSString * const FLCallWindowDidCloseNotification;
 {
   NSBitmapImageRep *_picture;
   NSBitmapImageRep *_ownPicture;
+  BOOL _showsOwnPicture;
 }
 - (void)setPicture: (NSBitmapImageRep *)picture;
 /** Drawn mirrored in the top right corner, over the far end's picture. */
 - (void)setOwnPicture: (NSBitmapImageRep *)picture;
+- (void)setShowsOwnPicture: (BOOL)shows;
 @end
 
 /**
@@ -35,6 +37,7 @@ extern NSString * const FLCallWindowDidCloseNotification;
   NSTextField *_status;
   NSButton *_end;
   NSButton *_mute;
+  NSButton *_ownPicture;
   FLCall *_call;
   FLCallHelper *_helper;
   FLCallMedia *_media;
