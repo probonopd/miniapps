@@ -81,6 +81,9 @@ Any of these three ways then works:
 
 The device can also call the PC: touch its button on the device, or `<minitv topic>/cmd/call` with `PC`.
 
+On a TV the app's window shows only its name: none of the buttons and dialogs below. Calls still come in there,
+and the call screen's "Hang up" button works with the remote.
+
 ### Messages to a TV and how it is
 
 For every TV the app shows one wide button above the contacts. A device contact needs nothing more: its minicall

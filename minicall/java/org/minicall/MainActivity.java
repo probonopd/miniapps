@@ -19,9 +19,12 @@ import java.util.List;
 
 /**
  * The start screen, in three sections: calls (one card per contact), TVs (how each is, and a message to it) and
- * babyphone (one card per device contact). Big cards, plain words, German on a German phone.
+ * babyphone (one card per device contact). Big cards, plain words, German on a German phone. A TV shows only the
+ * name of the app: it takes calls, and they come in on their own call screen.
  */
 public final class MainActivity extends Activity implements CallService.Listener {
+	// A TV has none of the views and dialogs below.
+	private boolean onTv;
 	private TextView status;
 	private TextView callsHeading, tvsHeading, babyHeading;
 	private GridLayout calls, babies;
@@ -39,10 +42,18 @@ public final class MainActivity extends Activity implements CallService.Listener
 	protected void onCreate(Bundle state) {
 		super.onCreate(state);
 		// A phone holds this screen upright; a TV (leanback) keeps it landscape. The video call sets its own.
-		boolean tv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
-		setRequestedOrientation(tv ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+		onTv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+		setRequestedOrientation(onTv ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 				: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 		CallService.start(this, new Intent(this, CallService.class));
+		if (onTv) {
+			TextView name = Ui.text(this, "minicall", 64, Ui.TEXT);
+			name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+			name.setGravity(Gravity.CENTER);
+			name.setBackgroundColor(Ui.BACKGROUND);
+			setContentView(name);
+			return;
+		}
 		tvDialogs = new TvDialogs(this);
 
 		LinearLayout col = new LinearLayout(this);
@@ -127,7 +138,7 @@ public final class MainActivity extends Activity implements CallService.Listener
 		CallService s = CallService.get();
 		if (s != null) s.setListener(this);
 		String why = s == null ? null : s.failure();
-		if (why != null) tvDialogs.notice(Tv.w("Keine Verbindung", "No connection"), why);
+		if (why != null && !onTv) tvDialogs.notice(Tv.w("Keine Verbindung", "No connection"), why);
 		rebuild();
 	}
 
@@ -141,7 +152,7 @@ public final class MainActivity extends Activity implements CallService.Listener
 	@Override
 	public void onStateChanged() {
 		rebuild();
-		tvDialogs.refresh();
+		if (!onTv) tvDialogs.refresh();
 	}
 
 	/** The status at the top right: a coloured dot and a word or two; problems in full. */
@@ -155,14 +166,17 @@ public final class MainActivity extends Activity implements CallService.Listener
 	private void rebuild() {
 		CallService s = CallService.get();
 		if (s == null) {
-			setStatus(0xffffb300, Tv.w("Startet ...", "Starting ..."));
-			status.postDelayed(this::onResume, 500);
+			if (!onTv) setStatus(0xffffb300, Tv.w("Startet ...", "Starting ..."));
+			getWindow().getDecorView().postDelayed(this::onResume, 500);
 			return;
 		}
 		// A call or babyphone that runs must never be hidden behind this screen (opened from the app icon, a
 		// notification, another app): it has no hang-up button, so the call could not even be ended here.
 		if (s.state() != CallService.State.IDLE) {
 			s.showCallScreen();
+			return;
+		}
+		if (onTv) {
 			return;
 		}
 		Settings st = s.settings();
