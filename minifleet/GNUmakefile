@@ -39,7 +39,7 @@ Fleet_OBJC_FILES = \
 	FLMainWindowController.m \
 	FLPreferencesController.m \
 	FLSavedMessagesController.m \
-	FLMessageOptionsPanel.m \
+	FLMessageOptionsFields.m \
 	FLAppDelegate.m
 
 Fleet_APPLICATION_ICON = Fleet.png

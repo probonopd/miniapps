@@ -101,16 +101,22 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   NSMutableArray *panes = [NSMutableArray array];
   NSUInteger i;
 
-  _window = [[NSWindow alloc] initWithContentRect: NSMakeRect(120, 120, 1000, 570)
+  _window = [[NSWindow alloc] initWithContentRect: NSMakeRect(120, 120, 1000, 630)
                                         styleMask: (NSTitledWindowMask | NSClosableWindowMask
                                                     | NSMiniaturizableWindowMask | NSResizableWindowMask)
                                           backing: NSBackingStoreBuffered
                                             defer: NO];
   [_window setTitle: _(@"Fleet")];
   [_window setReleasedWhenClosed: NO];
-  [_window setMinSize: NSMakeSize(940, 540)];
+  [_window setContentMinSize: NSMakeSize(940, 600)];
   [_window setDelegate: (id)self];
   [_window setFrameAutosaveName: @"FleetMainWindow"];
+  /* A frame saved by an earlier version can be smaller than what the panes need now, and is restored as it is. */
+  if (NSHeight([[_window contentView] frame]) < 600 || NSWidth([[_window contentView] frame]) < 940)
+    {
+      [_window setContentSize: NSMakeSize(MAX(NSWidth([[_window contentView] frame]), 940),
+                                          MAX(NSHeight([[_window contentView] frame]), 600))];
+    }
 
   root = AUTORELEASE([[FLRootView alloc] initWithFrame: [[_window contentView] frame]]);
   [_window setContentView: root];

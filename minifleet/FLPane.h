@@ -61,6 +61,14 @@
 - (NSTableView *)addTableWithColumns: (NSArray *)identifiers titles: (NSArray *)titles scrollView: (NSScrollView **)scroll;
 - (NSTextView *)addTextViewEditable: (BOOL)editable scrollView: (NSScrollView **)scroll;
 
+/** Static text in the 13 pt system font, or small and gray in 11 pt, added to the view. */
++ (NSTextField *)staticText: (NSString *)text small: (BOOL)small inView: (NSView *)view;
+/** An editable field in the system font, added to the view. */
++ (NSTextField *)fieldInView: (NSView *)view;
++ (NSPopUpButton *)popUpPullingDown: (BOOL)pullsDown inView: (NSView *)view;
+/** The width a static text needs. */
++ (CGFloat)widthOfLabel: (NSTextField *)label;
+
 /** Where a pane's list goes: all of the pane inside the margins, less `bottomReserve` for what is below it. */
 + (NSRect)listRectInBounds: (NSRect)bounds bottomReserve: (CGFloat)bottomReserve;
 /** The width a button needs for its title. */

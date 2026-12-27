@@ -6,11 +6,7 @@
 #import "FLNowPane.h"
 #import "FLSavedMessages.h"
 #import "FLSavedMessagesController.h"
-#import "FLMessageOptionsPanel.h"
 #import <GNUstepBase/GNUstep.h>
-
-/* Wide enough for the longest way of presenting, in both languages. */
-static const CGFloat FLModeWidth = 300.0;
 
 @implementation FLNowPane
 
@@ -28,7 +24,9 @@ static const CGFloat FLModeWidth = 300.0;
 {
   [[NSNotificationCenter defaultCenter] removeObserver: self];
   RELEASE(_labels);
-  RELEASE(_options);
+  RELEASE(_presentation);
+  RELEASE(_shownOptions);
+  RELEASE(_optionsDevice);
   RELEASE(_stations);
   RELEASE(_channelNames);
   RELEASE(_powerButtons);
@@ -77,39 +75,35 @@ static const CGFloat FLModeWidth = 300.0;
     {
       /* Into the field, not sent: picking is not yet deciding to disturb someone. */
       [_message setStringValue: [messages objectAtIndex: (NSUInteger)index]];
-      [self takeOptions: [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)index]];
+      [_presentation showOptions: [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)index] device: _device];
     }
 }
 
 - (void)saveTyped: (id)sender
 {
   NSString *problem = nil;
+  FLMessageOptions *options = [_presentation optionsWithProblem: &problem];
 
-  if (![[FLSavedMessages sharedMessages] addMessage: [_message stringValue] options: _options problem: &problem])
+  if (options == nil || ![[FLSavedMessages sharedMessages] addMessage: [_message stringValue] options: options problem: &problem])
     {
       [_host showProblem: problem];
     }
 }
 
-- (void)takeOptions: (FLMessageOptions *)options
+/* A message is presented as the device is set, until the user says otherwise: the controls follow the
+   device and its settings as long as they still show what was put there. */
+- (void)showDefaultsIfUntouched
 {
-  ASSIGNCOPY(_options, options);
-  [FLMessageOptionsPanel selectMode: [_options mode] inPopUp: _mode];
-  [_optionsSummary setStringValue: [_options timingSummary]];
-}
+  NSString *problem = nil;
+  FLMessageOptions *now = [_presentation optionsWithProblem: &problem];
+  FLMessageOptions *defaults = [FLMessageOptionsFields defaultsOfDevice: _device];
 
-- (void)takeMode: (id)sender
-{
-  [_options setMode: [FLMessageOptionsPanel modeOfPopUp: _mode]];
-}
-
-- (void)changeOptions: (id)sender
-{
-  [[FLMessageOptionsPanel sharedPanel] beginSheetForWindow: [_host window]
-                                                   options: _options
-                                                    device: _device
-                                                    target: self
-                                                    action: @selector(takeOptions:)];
+  if (_shownOptions == nil || _device != _optionsDevice || ([now isEqual: _shownOptions] && ![defaults isEqual: _shownOptions]))
+    {
+      [_presentation showOptions: nil device: _device];
+      ASSIGN(_shownOptions, defaults);
+      ASSIGN(_optionsDevice, _device);
+    }
 }
 
 - (void)clearMessage: (id)sender
@@ -185,19 +179,8 @@ static const CGFloat FLModeWidth = 300.0;
                                                name: FLSavedMessagesDidChangeNotification
                                              object: [FLSavedMessages sharedMessages]];
 
-  /* Shown, spoken or both is the one choice made for almost every message, so it is on the pane itself;
-     the rest is behind Options. */
-  [labels addObject: [self addLabel: _(@"Present:")]];
-  _options = [FLMessageOptions new];
-  _mode = AUTORELEASE([[NSPopUpButton alloc] initWithFrame: NSZeroRect pullsDown: NO]);
-  [_mode setFont: [NSFont systemFontOfSize: 13]];
-  [_mode setTarget: self];
-  [_mode setAction: @selector(takeMode:)];
-  [_view addSubview: _mode];
-  [FLMessageOptionsPanel fillModePopUp: _mode device: nil];
-  _optionsSummary = [self addNote: @""];
-  [[_optionsSummary cell] setLineBreakMode: NSLineBreakByTruncatingTail];
-  _optionsChange = [self addButton: _(@"Options...") action: @selector(changeOptions:)];
+  _presentation = [[FLMessageOptionsFields alloc] initInView: _view];
+  [labels addObjectsFromArray: [_presentation labels]];
 
   [labels addObject: [self addLabel: _(@"Play:")]];
   _address = [self addFieldWithAction: @selector(play:)];
@@ -242,7 +225,7 @@ static const CGFloat FLModeWidth = 300.0;
 /* The buttons at the right form two columns of one width, so that every row ends the same way. */
 - (CGFloat)buttonColumnWidth
 {
-  NSArray *buttons = [NSArray arrayWithObjects: _turnOff, _turnOn, _screenOff, _screenOn, _messageSend, _messageClear, _saved, _optionsChange,
+  NSArray *buttons = [NSArray arrayWithObjects: _turnOff, _turnOn, _screenOff, _screenOn, _messageSend, _messageClear, _saved,
                               _play, _call, _hangUp, _join, _leave, nil];
   CGFloat width = 0;
   NSUInteger i;
@@ -265,7 +248,6 @@ static const CGFloat FLModeWidth = 300.0;
   CGFloat second = right - column;
   CGFloat first = second - FL_BUTTON_INTERSPACE - column;
   CGFloat fieldWidth = first - FL_BUTTON_INTERSPACE - x;
-  CGFloat modeWidth;
   NSMutableArray *powerViews = [NSMutableArray arrayWithObjects: _powerLine, _powerTitle, _powerNote, nil];
   NSUInteger row = 0, i;
   CGFloat px, lowest, shift;
@@ -324,15 +306,10 @@ static const CGFloat FLModeWidth = 300.0;
   SECOND(_messageClear);
   y += FL_ROW_PITCH;
 
-  /* How the message is presented, and the messages kept for sending again. */
-  LABEL();
-  modeWidth = MIN(fieldWidth, FLModeWidth);
-  [_mode setFrame: NSMakeRect(x, y, modeWidth, FL_FIELD_HEIGHT)];
-  [_optionsSummary setFrame: NSMakeRect(x + modeWidth + FL_SPACE_8, y + 5, MAX(fieldWidth - modeWidth - FL_SPACE_8, 0),
-                                        FL_SMALL_LABEL_HEIGHT)];
-  FIRST(_optionsChange);
+  /* How the message is presented; the messages kept for sending again stand at the end of the first row. */
   SECOND(_saved);
-  y += FL_ROW_PITCH;
+  y = [_presentation layoutAtY: y labelX: left labelWidth: labelWidth modeRight: x + fieldWidth right: right];
+  row += [[_presentation labels] count];
 
   LABEL();
   FIELD(_address);
@@ -461,9 +438,8 @@ static const CGFloat FLModeWidth = 300.0;
   [_message setEnabled: live];
   [_messageSend setEnabled: live];
   [_messageClear setEnabled: live];
-  [FLMessageOptionsPanel fillModePopUp: _mode device: _device];
-  [FLMessageOptionsPanel selectMode: [_options mode] inPopUp: _mode];
-  [_mode setEnabled: live];
+  [self showDefaultsIfUntouched];
+  [_presentation setEnabled: live];
   [_address setEnabled: live && [_device supportsPlay]];
   [_play setEnabled: live && [_device supportsPlay]];
   [_contact setEnabled: live];
@@ -576,8 +552,11 @@ static const CGFloat FLModeWidth = 300.0;
 - (void)sendMessage: (id)sender
 {
   NSString *problem = nil;
+  FLMessageOptions *options = [_presentation optionsWithProblem: &problem];
 
-  [self send: [FLCommand showMessage: [_message stringValue] options: _options device: _device problem: &problem]
+  /* Without options that can be, nothing is sent: the problem is shown instead. */
+  [self send: options != nil ? [FLCommand showMessage: [_message stringValue] options: options device: _device problem: &problem]
+                : (FLCommand *)nil
      problem: problem];
 }
 

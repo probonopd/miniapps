@@ -6,7 +6,7 @@
 #import "FLSheet.h"
 #import "FLDevice.h"
 #import "FLSchedule.h"
-#import "FLMessageOptions.h"
+#import "FLMessageOptionsFields.h"
 
 /**
  * The sheet in which one scheduled message is written: its text, how it is presented, and when it runs.
@@ -17,9 +17,7 @@
 {
   NSTextField *_message;
   NSPopUpButton *_saved;
-  NSPopUpButton *_mode;
-  NSTextField *_optionsSummary;
-  NSButton *_optionsChange;
+  FLMessageOptionsFields *_presentation;
   NSTextField *_from;
   NSTextField *_last;
   NSTextField *_every;
@@ -30,7 +28,8 @@
   NSButton *_cancel;
   NSButton *_save;
   FLScheduleEntry *_shown;
-  FLMessageOptions *_options;
+  FLMessageOptions *_shownOptions;
+  BOOL _isNew;
   FLDevice *_device;
   id _target;
   SEL _saveAction;

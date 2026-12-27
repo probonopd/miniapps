@@ -112,7 +112,7 @@
   return [_host sendCommand: command toDevice: _device problem: problem];
 }
 
-- (NSTextField *)addStaticText: (NSString *)text font: (NSFont *)font
++ (NSTextField *)staticText: (NSString *)text small: (BOOL)small inView: (NSView *)view
 {
   NSTextField *label = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
 
@@ -121,14 +121,36 @@
   [label setDrawsBackground: NO];
   [label setEditable: NO];
   [label setSelectable: NO];
-  [label setFont: font];
-  [_view addSubview: label];
+  [label setFont: [NSFont systemFontOfSize: small ? 11 : 13]];
+  if (small)
+    {
+      [label setTextColor: [NSColor disabledControlTextColor]];
+    }
+  [view addSubview: label];
   return label;
+}
+
++ (NSTextField *)fieldInView: (NSView *)view
+{
+  NSTextField *field = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
+
+  [field setFont: [NSFont systemFontOfSize: 13]];
+  [view addSubview: field];
+  return field;
+}
+
++ (NSPopUpButton *)popUpPullingDown: (BOOL)pullsDown inView: (NSView *)view
+{
+  NSPopUpButton *popUp = AUTORELEASE([[NSPopUpButton alloc] initWithFrame: NSZeroRect pullsDown: pullsDown]);
+
+  [popUp setFont: [NSFont systemFontOfSize: 13]];
+  [view addSubview: popUp];
+  return popUp;
 }
 
 - (NSTextField *)addLabel: (NSString *)text
 {
-  NSTextField *label = [self addStaticText: text font: [NSFont systemFontOfSize: 13]];
+  NSTextField *label = [FLPane staticText: text small: NO inView: _view];
 
   [label setAlignment: NSRightTextAlignment];
   return label;
@@ -136,20 +158,15 @@
 
 - (NSTextField *)addNote: (NSString *)text
 {
-  NSTextField *note = [self addStaticText: text font: [NSFont systemFontOfSize: 11]];
-
-  [note setTextColor: [NSColor disabledControlTextColor]];
-  return note;
+  return [FLPane staticText: text small: YES inView: _view];
 }
 
 - (NSTextField *)addFieldWithAction: (SEL)action
 {
-  NSTextField *field = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
+  NSTextField *field = [FLPane fieldInView: _view];
 
-  [field setFont: [NSFont systemFontOfSize: 13]];
   [field setTarget: self];
   [field setAction: action];
-  [_view addSubview: field];
   return field;
 }
 
@@ -264,6 +281,13 @@
   return x + FL_BUTTON_INTERSPACE;
 }
 
++ (CGFloat)widthOfLabel: (NSTextField *)label
+{
+  NSDictionary *attributes = [NSDictionary dictionaryWithObject: [label font] forKey: NSFontAttributeName];
+
+  return ceil([[label stringValue] sizeWithAttributes: attributes].width) + 6;
+}
+
 + (CGFloat)widthOfLabels: (NSArray *)labels
 {
   CGFloat width = 0;
@@ -271,10 +295,7 @@
 
   for (i = 0; i < [labels count]; i++)
     {
-      NSTextField *label = [labels objectAtIndex: i];
-      NSDictionary *attributes = [NSDictionary dictionaryWithObject: [label font] forKey: NSFontAttributeName];
-
-      width = MAX(width, ceil([[label stringValue] sizeWithAttributes: attributes].width) + 6);
+      width = MAX(width, [self widthOfLabel: [labels objectAtIndex: i]]);
     }
   return width;
 }

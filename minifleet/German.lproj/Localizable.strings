@@ -181,8 +181,6 @@
 "A saved message can have %d characters at most." = "Eine gespeicherte Nachricht kann h\u00f6chstens %d Zeichen haben.";
 "This message is saved already." = "Diese Nachricht ist bereits gespeichert.";
 "Clear" = "Beenden";
-"Options..." = "Optionen...";
-"Message Options" = "Nachrichtenoptionen";
 "Present:" = "Darstellung:";
 "Stays on screen:" = "Bleibt sichtbar:";
 "Spoken:" = "Gesprochen:";
@@ -190,13 +188,10 @@
 "seconds (0: until a key is pressed)" = "Sekunden (0: bis zum Tastendruck)";
 "times" = "mal";
 "seconds" = "Sekunden";
-"Reset" = "Zur\u00fccksetzen";
-"As set on the device (%@)" = "Wie am Ger\u00e4t eingestellt (%@)";
-"As set on the device" = "Wie am Ger\u00e4t eingestellt";
 "On screen" = "Auf dem Bildschirm";
 "Spoken" = "Gesprochen";
 "On screen and spoken" = "Auf dem Bildschirm und gesprochen";
-"The number fields take whole numbers, or stay empty." = "Die Zahlenfelder nehmen ganze Zahlen oder bleiben leer.";
+"The number fields take whole numbers." = "Die Zahlenfelder nehmen ganze Zahlen.";
 "A message is shown on screen, spoken, or both." = "Eine Nachricht wird angezeigt, gesprochen oder beides.";
 "A message stays on screen for 0 to %d seconds." = "Eine Nachricht bleibt 0 bis %d Sekunden sichtbar.";
 "A message is spoken %d to %d times." = "Eine Nachricht wird %d bis %d mal gesprochen.";
@@ -205,7 +200,6 @@
 "%d s" = "%d s";
 "%d times" = "%d mal";
 "%d s pause" = "%d s Pause";
-"An empty field leaves the choice to the device's own settings." = "Ein leeres Feld \u00fcberl\u00e4sst die Wahl den Einstellungen des Ger\u00e4ts.";
 "Clear Message" = "Nachricht beenden";
 "Send" = "Senden";
 "call app offline" = "Anruf-App offline";

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #import "FLPane.h"
+#import "FLMessageOptionsFields.h"
 
 /** What a TV is doing, and the controls to change it. */
 @interface FLNowPane : FLPane
@@ -27,10 +28,9 @@
   NSButton *_messageSend;
   NSButton *_messageClear;
   NSPopUpButton *_saved;
-  NSPopUpButton *_mode;
-  NSTextField *_optionsSummary;
-  NSButton *_optionsChange;
-  FLMessageOptions *_options;
+  FLMessageOptionsFields *_presentation;
+  FLMessageOptions *_shownOptions;
+  FLDevice *_optionsDevice;
   NSTextField *_address;
   NSButton *_play;
   NSTextField *_contact;

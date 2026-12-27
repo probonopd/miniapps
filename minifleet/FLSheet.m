@@ -5,6 +5,7 @@
  */
 #import "FLSheet.h"
 #import "FLPane.h"
+#import "FLMessageOptions.h"
 #import <GNUstepBase/GNUstep.h>
 
 @implementation FLSheet
@@ -40,29 +41,12 @@
 
 - (NSTextField *)text: (NSString *)string small: (BOOL)small
 {
-  NSTextField *label = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
-
-  [label setStringValue: string];
-  [label setBezeled: NO];
-  [label setDrawsBackground: NO];
-  [label setEditable: NO];
-  [label setSelectable: NO];
-  [label setFont: [NSFont systemFontOfSize: small ? 11 : 13]];
-  if (small)
-    {
-      [label setTextColor: [NSColor disabledControlTextColor]];
-    }
-  [[_panel contentView] addSubview: label];
-  return label;
+  return [FLPane staticText: string small: small inView: [_panel contentView]];
 }
 
 - (NSTextField *)field
 {
-  NSTextField *field = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
-
-  [field setFont: [NSFont systemFontOfSize: 13]];
-  [[_panel contentView] addSubview: field];
-  return field;
+  return [FLPane fieldInView: [_panel contentView]];
 }
 
 - (NSTextField *)numberField
@@ -88,11 +72,7 @@
 
 - (NSPopUpButton *)popUpPullingDown: (BOOL)pullsDown
 {
-  NSPopUpButton *popUp = AUTORELEASE([[NSPopUpButton alloc] initWithFrame: NSZeroRect pullsDown: pullsDown]);
-
-  [popUp setFont: [NSFont systemFontOfSize: 13]];
-  [[_panel contentView] addSubview: popUp];
-  return popUp;
+  return [FLPane popUpPullingDown: pullsDown inView: [_panel contentView]];
 }
 
 - (void)beginOnWindow: (NSWindow *)window
@@ -108,20 +88,14 @@
 
 - (NSNumber *)numberInField: (NSTextField *)field valid: (BOOL *)valid
 {
-  NSString *text = [[field stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
-  NSScanner *scanner = [NSScanner scannerWithString: text];
-  int number = 0;
+  NSNumber *number = [FLMessageOptions wholeNumberInText: [field stringValue]];
 
-  if ([text length] == 0)
-    {
-      return nil;
-    }
-  if (![scanner scanInt: &number] || ![scanner isAtEnd])
+  if (number == nil
+      && [[[field stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]] length] > 0)
     {
       *valid = NO;
-      return nil;
     }
-  return [NSNumber numberWithInt: number];
+  return number;
 }
 
 @end

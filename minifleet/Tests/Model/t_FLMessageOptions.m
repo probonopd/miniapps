@@ -40,7 +40,7 @@ int main(void)
   /* --- nothing chosen: the device decides --- */
   PASS([o isEmpty], "new options say nothing");
   PASS([o validationProblem] == nil, "and are fine");
-  PASS_EQUAL([o summary], @"As set on the device", "which the summary says");
+  PASS_EQUAL([o summary], @"", "and their summary is empty: there is no wording for an unnamed choice");
   PASS([[o dictionary] count] == 0, "and no key is sent");
   c = [FLCommand showMessage: @"Dinner" options: o device: d problem: &problem];
   PASS_EQUAL(Text(c), @"Dinner", "a message without options goes out as the plain text");
@@ -101,8 +101,6 @@ int main(void)
   [o setRepeatCount: nil];
   [o setMode: @"text"];
   PASS_EQUAL([o summary], @"On screen, until a key is pressed", "0 seconds in words");
-  PASS_EQUAL([o timingSummary], @"until a key is pressed", "the part that is not the mode, for where the mode is shown apart");
-  PASS_EQUAL([[FLMessageOptions options] timingSummary], @"", "which is empty when nothing is set");
 
   /* --- stored and read back --- */
   [o setPause: [NSNumber numberWithInt: 7]];
@@ -114,6 +112,69 @@ int main(void)
   PASS([back isEmpty], "stored values of the wrong kind or out of range are dropped, the device decides then");
 
   /* --- saved messages keep their options --- */
+  /* What a device does with a message that does not say: its settings, or what minitv ships with. */
+  {
+    NSDictionary *settings = [NSDictionary dictionaryWithObjectsAndKeys: @"both", @"message_mode",
+                                           [NSNumber numberWithInt: 40], @"message_seconds",
+                                           [NSNumber numberWithInt: 3], @"speech_repeat",
+                                           [NSNumber numberWithInt: 7], @"speech_pause", nil];
+    NSDictionary *broken = [NSDictionary dictionaryWithObjectsAndKeys: @"loud", @"message_mode",
+                                         [NSNumber numberWithInt: 99999], @"message_seconds", nil];
+    NSDictionary *want = [NSDictionary dictionaryWithObjectsAndKeys: @"both", @"mode",
+                                       [NSNumber numberWithInt: 40], @"show_seconds",
+                                       [NSNumber numberWithInt: 3], @"repeat",
+                                       [NSNumber numberWithInt: 7], @"pause", nil];
+    NSDictionary *shipped = [NSDictionary dictionaryWithObjectsAndKeys: @"text", @"mode",
+                                          [NSNumber numberWithInt: 0], @"show_seconds",
+                                          [NSNumber numberWithInt: 1], @"repeat",
+                                          [NSNumber numberWithInt: 5], @"pause", nil];
+    FLMessageOptions *device = [FLMessageOptions defaultOptionsWithSettings: settings];
+    FLMessageOptions *partial = [FLMessageOptions options];
+    FLMessageOptions *filled, *typed;
+    NSString *why = nil;
+
+    PASS_EQUAL([device dictionary], want, "the defaults are the device's own settings, every one a value");
+    PASS_EQUAL([[FLMessageOptions defaultOptionsWithSettings: nil] dictionary], shipped,
+               "an unknown device has the settings minitv ships with");
+    PASS_EQUAL([[FLMessageOptions defaultOptionsWithSettings: broken] dictionary], shipped,
+               "and so has one whose settings are not what a device can have");
+
+    [partial setRepeatCount: [NSNumber numberWithInt: 9]];
+    filled = [partial optionsFilledFrom: device];
+    PASS_EQUAL([filled repeatCount], [NSNumber numberWithInt: 9], "filling keeps what the message says");
+    PASS_EQUAL([filled mode], @"both", "and takes the rest from the defaults");
+    PASS_EQUAL([filled showSeconds], [NSNumber numberWithInt: 40], "each of them");
+    PASS_EQUAL([filled pause], [NSNumber numberWithInt: 7], "to the last");
+    PASS([partial mode] == nil, "the message itself is left as it was");
+
+    /* What is typed into the fields. */
+    typed = [FLMessageOptions optionsWithMode: @"speech" showSecondsText: @" 20 " repeatText: @"2" pauseText: @"0"
+                                      problem: &why];
+    PASS_EQUAL([typed showSeconds], [NSNumber numberWithInt: 20], "typed numbers are taken, spaces around them ignored");
+    PASS_EQUAL([typed pause], [NSNumber numberWithInt: 0], "0 is a number");
+    PASS_EQUAL([typed mode], @"speech", "with the mode chosen");
+    why = nil;
+    PASS([FLMessageOptions optionsWithMode: @"text" showSecondsText: @"" repeatText: @"2" pauseText: @"0" problem: &why] == nil
+         && [why length] > 0, "an empty field is no value: every message says how it is presented");
+    why = nil;
+    PASS([FLMessageOptions optionsWithMode: @"text" showSecondsText: @"1.5" repeatText: @"2" pauseText: @"0" problem: &why] == nil
+         && [why length] > 0, "nor is a fraction");
+    why = nil;
+    PASS([FLMessageOptions optionsWithMode: @"text" showSecondsText: @"10" repeatText: @"11" pauseText: @"0" problem: &why] == nil,
+         "a number the device would refuse is refused here");
+    PASS_EQUAL(why, @"A message is spoken 1 to 10 times.", "with the range in words");
+    why = nil;
+    PASS([FLMessageOptions optionsWithMode: nil showSecondsText: @"10" repeatText: @"1" pauseText: @"0" problem: &why] == nil
+         && [why length] > 0, "and so is no mode at all");
+
+    /* Only what the mode uses is worth a word. */
+    PASS_EQUAL([device summary], @"On screen and spoken, 40 s, 3 times, 7 s pause", "both: all of it");
+    [device setMode: @"text"];
+    PASS_EQUAL([device summary], @"On screen, 40 s", "on screen: nothing about the voice");
+    [device setMode: @"speech"];
+    PASS_EQUAL([device summary], @"Spoken, 3 times, 7 s pause", "spoken: nothing about the screen");
+  }
+
   [defaults removeObjectForKey: @"SavedMessages"];
   saved = [[[FLSavedMessages alloc] initWithDefaults: defaults] autorelease];
   [saved addMessage: @"Plain" problem: NULL];

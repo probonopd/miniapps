@@ -158,7 +158,8 @@ static const NSUInteger FLQuestionTextLength = 40;
     }
   if ([identifier isEqualToString: @"message"])
     {
-      NSString *how = [[entry options] summary];
+      /* What the entry leaves unsaid is shown as the device does it. */
+      NSString *how = [[[entry options] optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: _device]] summary];
 
       return [how length] > 0 ? [NSString stringWithFormat: @"%@ - %@", [entry text], how] : [entry text];
     }

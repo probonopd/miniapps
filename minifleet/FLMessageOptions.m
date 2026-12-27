@@ -67,6 +67,75 @@ FLWholeNumber(id value)
   return options;
 }
 
++ (FLMessageOptions *)defaultOptionsWithSettings: (NSDictionary *)settings
+{
+  /* minitv Settings.java: message_mode text, message_seconds 0, speech_repeat 1, speech_pause 5. */
+  FLMessageOptions *shipped = [self optionsWithDictionary:
+    [NSDictionary dictionaryWithObjectsAndKeys: @"text", @"mode", [NSNumber numberWithInt: 0], @"show_seconds",
+                  [NSNumber numberWithInt: 1], @"repeat", [NSNumber numberWithInt: 5], @"pause", nil]];
+  NSMutableDictionary *own = [NSMutableDictionary dictionary];
+  NSArray *settingKeys = [NSArray arrayWithObjects: @"message_mode", @"message_seconds", @"speech_repeat", @"speech_pause", nil];
+  NSArray *keys = [NSArray arrayWithObjects: @"mode", @"show_seconds", @"repeat", @"pause", nil];
+  NSUInteger i;
+
+  for (i = 0; i < [keys count]; i++)
+    {
+      id value = [settings objectForKey: [settingKeys objectAtIndex: i]];
+
+      if (value != nil)
+        {
+          [own setObject: value forKey: [keys objectAtIndex: i]];
+        }
+    }
+  return [[self optionsWithDictionary: own] optionsFilledFrom: shipped];
+}
+
++ (NSNumber *)wholeNumberInText: (NSString *)text
+{
+  NSString *trimmed = [text stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
+  NSScanner *scanner = [NSScanner scannerWithString: trimmed != nil ? trimmed : (NSString *)@""];
+  int number = 0;
+
+  if (![scanner scanInt: &number] || ![scanner isAtEnd])
+    {
+      return nil;
+    }
+  return [NSNumber numberWithInt: number];
+}
+
++ (FLMessageOptions *)optionsWithMode: (NSString *)mode
+                      showSecondsText: (NSString *)showSeconds
+                           repeatText: (NSString *)repeatCount
+                            pauseText: (NSString *)pause
+                              problem: (NSString **)problem
+{
+  FLMessageOptions *options = [self options];
+  NSString *why;
+
+  [options setMode: mode];
+  [options setShowSeconds: [self wholeNumberInText: showSeconds]];
+  [options setRepeatCount: [self wholeNumberInText: repeatCount]];
+  [options setPause: [self wholeNumberInText: pause]];
+  why = [options validationProblem];
+  if (why == nil && [options mode] == nil)
+    {
+      why = _(@"A message is shown on screen, spoken, or both.");
+    }
+  if (why == nil && ([options showSeconds] == nil || [options repeatCount] == nil || [options pause] == nil))
+    {
+      why = _(@"The number fields take whole numbers.");
+    }
+  if (why != nil)
+    {
+      if (problem != NULL)
+        {
+          *problem = why;
+        }
+      return nil;
+    }
+  return options;
+}
+
 + (NSArray *)modes
 {
   return [NSArray arrayWithObjects: @"text", @"speech", @"both", nil];
@@ -86,7 +155,7 @@ FLWholeNumber(id value)
     {
       return _(@"On screen and spoken");
     }
-  return _(@"As set on the device");
+  return @"";
 }
 
 - (void)dealloc
@@ -208,36 +277,58 @@ FLWholeNumber(id value)
   return dictionary;
 }
 
-- (NSString *)summary
+- (FLMessageOptions *)optionsFilledFrom: (FLMessageOptions *)defaults
 {
-  NSString *timing = [self timingSummary];
+  FLMessageOptions *filled = AUTORELEASE([self copy]);
 
-  if ([self isEmpty])
-    {
-      return _(@"As set on the device");
-    }
   if (_mode == nil)
     {
-      return timing;
+      [filled setMode: [defaults mode]];
     }
-  return [timing length] > 0 ? [NSString stringWithFormat: @"%@, %@", [FLMessageOptions titleOfMode: _mode], timing]
-    : [FLMessageOptions titleOfMode: _mode];
+  if (_showSeconds == nil)
+    {
+      [filled setShowSeconds: [defaults showSeconds]];
+    }
+  if (_repeatCount == nil)
+    {
+      [filled setRepeatCount: [defaults repeatCount]];
+    }
+  if (_pause == nil)
+    {
+      [filled setPause: [defaults pause]];
+    }
+  return filled;
 }
 
-- (NSString *)timingSummary
+- (BOOL)usesScreen
+{
+  return ![_mode isEqualToString: @"speech"];
+}
+
+- (BOOL)usesVoice
+{
+  return ![_mode isEqualToString: @"text"];
+}
+
+- (NSString *)summary
 {
   NSMutableArray *parts = [NSMutableArray array];
 
-  if (_showSeconds != nil)
+  if (_mode != nil)
+    {
+      [parts addObject: [FLMessageOptions titleOfMode: _mode]];
+    }
+  /* A value the mode does not use would read as if it did something. */
+  if (_showSeconds != nil && [self usesScreen])
     {
       [parts addObject: [_showSeconds intValue] == 0 ? _(@"until a key is pressed")
                           : [NSString stringWithFormat: _(@"%d s"), [_showSeconds intValue]]];
     }
-  if (_repeatCount != nil)
+  if (_repeatCount != nil && [self usesVoice])
     {
       [parts addObject: [NSString stringWithFormat: _(@"%d times"), [_repeatCount intValue]]];
     }
-  if (_pause != nil)
+  if (_pause != nil && [self usesVoice])
     {
       [parts addObject: [NSString stringWithFormat: _(@"%d s pause"), [_pause intValue]]];
     }

@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #import "FLScheduleEntryPanel.h"
-#import "FLMessageOptionsPanel.h"
 #import "FLSavedMessages.h"
 #import "FLSavedMessagesController.h"
 #import "FLPane.h"
@@ -29,13 +28,13 @@ static const CGFloat FLTimeWidth = 64.0;
 
 - (id)init
 {
-  NSArray *titles = [NSArray arrayWithObjects: _(@"Message:"), _(@"Present:"), _(@"From:"), _(@"Every:"), nil];
+  NSArray *titles = [NSArray arrayWithObjects: _(@"Message:"), _(@"From:"), _(@"Every:"), nil];
   NSMutableArray *labels = [NSMutableArray array];
   NSTextField *until, *untilNote, *minutes, *note;
-  CGFloat labelWidth, x, y, column, width, right = FLEntryWidth - FL_CONTENT_SIDE_MARGIN;
-  /* Six rows, the sentence, the note, two lines for a problem (what a device answers can be long), the
+  CGFloat labelWidth, x, y, column, width, right;
+  /* Seven rows, the sentence, the note, two lines for a problem (what a device answers can be long), the
      buttons. */
-  CGFloat height = FL_CONTENT_TOP_MARGIN + 6 * FL_ROW_PITCH + 3 * (FL_SMALL_LABEL_HEIGHT + FL_SPACE_8) + FL_SMALL_LABEL_HEIGHT
+  CGFloat height = FL_CONTENT_TOP_MARGIN + 7 * FL_ROW_PITCH + 3 * (FL_SMALL_LABEL_HEIGHT + FL_SPACE_8) + FL_SMALL_LABEL_HEIGHT
     + FL_SPACE_16 + FL_BUTTON_HEIGHT + FL_CONTENT_BOTTOM_MARGIN;
   NSUInteger i;
 
@@ -51,36 +50,35 @@ static const CGFloat FLTimeWidth = 64.0;
       [label setAlignment: NSRightTextAlignment];
       [labels addObject: label];
     }
-  labelWidth = [FLPane widthOfLabels: labels];
+  _presentation = [[FLMessageOptionsFields alloc] initInView: [_panel contentView]];
+  [_presentation setTarget: self action: @selector(fieldsChanged:)];
+  labelWidth = [FLPane widthOfLabels: [labels arrayByAddingObjectsFromArray: [_presentation labels]]];
   x = FL_CONTENT_SIDE_MARGIN + labelWidth + FL_SPACE_8;
+  /* No row is cut, in any language: the sheet is as wide as its longest row. */
+  width = MAX(FLEntryWidth, x + [_presentation widthOfControls] + FL_CONTENT_SIDE_MARGIN);
+  [_panel setContentSize: NSMakeSize(width, height)];
+  right = width - FL_CONTENT_SIDE_MARGIN;
   y = FL_CONTENT_TOP_MARGIN;
 
   _message = [self field];
   [_message setDelegate: (id)self];
   _saved = [self popUpPullingDown: YES];
-  _mode = [self popUpPullingDown: NO];
-  [_mode setTarget: self];
-  [_mode setAction: @selector(takeMode:)];
-  _optionsChange = [self button: _(@"Options...") action: @selector(changeOptions:)];
   /* The pull-down's title shares its width with the arrow. */
   [_saved addItemWithTitle: _(@"Saved")];
-  column = MAX([FLPane widthOfButton: _optionsChange], [FLPane widthOfButton: _saved] + FL_SPACE_16);
+  column = [FLPane widthOfButton: _saved] + FL_SPACE_16;
 
   [[labels objectAtIndex: 0] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
   [_message setFrame: NSMakeRect(x, y, right - column - FL_BUTTON_INTERSPACE - x, FL_FIELD_HEIGHT)];
   [_saved setFrame: NSMakeRect(right - column, y + 1, column, FL_BUTTON_HEIGHT)];
   y += FL_ROW_PITCH;
 
-  [[labels objectAtIndex: 1] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
-  /* The whole row: its longest title names the device's own setting, and is longer still in German. */
-  [_mode setFrame: NSMakeRect(x, y, right - x, FL_FIELD_HEIGHT)];
-  y += FL_ROW_PITCH;
-  [_optionsChange setFrame: NSMakeRect(x, y + 1, column, FL_BUTTON_HEIGHT)];
-  _optionsSummary = [self text: @"" small: YES];
-  [_optionsSummary setFrame: NSMakeRect(x + column + FL_SPACE_8, y + 5, right - x - column - FL_SPACE_8, FL_SMALL_LABEL_HEIGHT)];
-  y += FL_ROW_PITCH;
+  y = [_presentation layoutAtY: y
+                        labelX: FL_CONTENT_SIDE_MARGIN
+                    labelWidth: labelWidth
+                     modeRight: NSMaxX([_message frame])
+                         right: right];
 
-  [[labels objectAtIndex: 2] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
+  [[labels objectAtIndex: 1] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
   _from = [self numberField];
   [_from setDelegate: (id)self];
   [_from setFrame: NSMakeRect(x, y, FLTimeWidth, FL_FIELD_HEIGHT)];
@@ -97,7 +95,7 @@ static const CGFloat FLTimeWidth = 64.0;
                                   FL_LABEL_HEIGHT)];
   y += FL_ROW_PITCH;
 
-  [[labels objectAtIndex: 3] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
+  [[labels objectAtIndex: 2] setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y + 3, labelWidth, FL_LABEL_HEIGHT)];
   _every = [self numberField];
   [_every setDelegate: (id)self];
   [_every setFrame: NSMakeRect(x, y, FLTimeWidth, FL_FIELD_HEIGHT)];
@@ -132,7 +130,12 @@ static const CGFloat FLTimeWidth = 64.0;
   [_sendNow setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, y, [FLPane widthOfButton: _sendNow], FL_BUTTON_HEIGHT)];
 
   /* A code-built panel has no key view loop of its own; Tab has to walk the fields. */
-  [_message setNextKeyView: _from];
+  [_message setNextKeyView: [[_presentation keyViews] objectAtIndex: 0]];
+  for (i = 0; i + 1 < [[_presentation keyViews] count]; i++)
+    {
+      [[[_presentation keyViews] objectAtIndex: i] setNextKeyView: [[_presentation keyViews] objectAtIndex: i + 1]];
+    }
+  [[[_presentation keyViews] lastObject] setNextKeyView: _from];
   [_from setNextKeyView: _last];
   [_last setNextKeyView: _every];
   [_every setNextKeyView: _message];
@@ -143,7 +146,8 @@ static const CGFloat FLTimeWidth = 64.0;
 - (void)dealloc
 {
   RELEASE(_shown);
-  RELEASE(_options);
+  RELEASE(_shownOptions);
+  RELEASE(_presentation);
   RELEASE(_device);
   [super dealloc];
 }
@@ -162,25 +166,14 @@ static const CGFloat FLTimeWidth = 64.0;
   [_saved setEnabled: [_saved numberOfItems] > 1];
 }
 
-- (void)takeOptions: (FLMessageOptions *)options
+/* Shows the options with a value in every control, and remembers them as shown: only a change from that
+   is the user's, and written into the entry. */
+- (void)showOptions: (FLMessageOptions *)options
 {
-  ASSIGNCOPY(_options, options);
-  [FLMessageOptionsPanel selectMode: [_options mode] inPopUp: _mode];
-  [_optionsSummary setStringValue: [_options timingSummary]];
-}
+  NSString *problem = nil;
 
-- (void)takeMode: (id)sender
-{
-  [_options setMode: [FLMessageOptionsPanel modeOfPopUp: _mode]];
-}
-
-- (void)changeOptions: (id)sender
-{
-  [[FLMessageOptionsPanel sharedPanel] beginSheetForWindow: _panel
-                                                   options: _options
-                                                    device: _device
-                                                    target: self
-                                                    action: @selector(takeOptions:)];
+  [_presentation showOptions: options device: _device];
+  ASSIGN(_shownOptions, [_presentation optionsWithProblem: &problem]);
 }
 
 - (void)pickSaved: (id)sender
@@ -191,7 +184,7 @@ static const CGFloat FLTimeWidth = 64.0;
   if (index >= 0 && index < (NSInteger)[messages count])
     {
       [_message setStringValue: [messages objectAtIndex: (NSUInteger)index]];
-      [self takeOptions: [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)index]];
+      [_presentation showOptions: [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)index] device: _device];
       [self fieldsChanged: nil];
     }
 }
@@ -206,6 +199,8 @@ static const CGFloat FLTimeWidth = 64.0;
   int last = [FLScheduleEntry minuteOfTimeText: [_last stringValue]];
   BOOL valid = YES;
   NSNumber *every = [self numberInField: _every valid: &valid];
+  NSString *problem = nil;
+  FLMessageOptions *options = [_presentation optionsWithProblem: &problem];
 
   if (from < 0 || last < 0 || !valid || every == nil)
     {
@@ -231,9 +226,11 @@ static const CGFloat FLTimeWidth = 64.0;
     {
       [entry setEnabled: [_enabled state] == NSOnState];
     }
-  if (![_options isEqual: [_shown options]])
+  /* A new entry says everything itself; one from the device keeps what it leaves unsaid until the user
+     changes how it is presented. Options that cannot be are -entry's to report. */
+  if (options != nil && (_isNew || ![options isEqual: _shownOptions]))
     {
-      [entry setOptions: _options];
+      [entry setOptions: options];
     }
   return entry;
 }
@@ -264,11 +261,11 @@ static const CGFloat FLTimeWidth = 64.0;
   _sendAction = sendAction;
   ASSIGN(_device, device);
   ASSIGNCOPY(_shown, entry);
+  _isNew = isNew;
   [_panel setTitle: isNew ? _(@"New Scheduled Message") : _(@"Scheduled Message")];
   [_save setTitle: isNew ? _(@"Add") : _(@"Save")];
   [self rebuildSavedMenu];
-  [FLMessageOptionsPanel fillModePopUp: _mode device: device];
-  [self takeOptions: [entry options]];
+  [self showOptions: [entry options]];
   [_message setStringValue: [entry text]];
   [_from setStringValue: [entry fromMinute] >= 0 ? [FLScheduleEntry timeTextOfMinute: [entry fromMinute]] : (NSString *)@""];
   [_last setStringValue: [entry lastMinute] >= 0 ? [FLScheduleEntry timeTextOfMinute: [entry lastMinute]] : (NSString *)@""];
@@ -283,9 +280,15 @@ static const CGFloat FLTimeWidth = 64.0;
 - (FLScheduleEntry *)entry
 {
   FLScheduleEntry *entry;
+  NSString *problem = nil;
 
   /* A value still being typed belongs to the answer. */
   [_panel makeFirstResponder: nil];
+  if ([_presentation optionsWithProblem: &problem] == nil)
+    {
+      [self showProblem: problem];
+      return nil;
+    }
   entry = [self entryFromFields];
   if (entry == nil)
     {
@@ -310,14 +313,14 @@ static const CGFloat FLTimeWidth = 64.0;
 
 - (void)setBusy: (BOOL)busy
 {
-  NSArray *controls = [NSArray arrayWithObjects: _message, _saved, _mode, _optionsChange, _from, _last, _every,
-                               _enabled, _sendNow, _save, nil];
+  NSArray *controls = [NSArray arrayWithObjects: _message, _saved, _from, _last, _every, _enabled, _sendNow, _save, nil];
   NSUInteger i;
 
   for (i = 0; i < [controls count]; i++)
     {
       [[controls objectAtIndex: i] setEnabled: !busy];
     }
+  [_presentation setEnabled: !busy];
   if (!busy)
     {
       [_saved setEnabled: [_saved numberOfItems] > 1];

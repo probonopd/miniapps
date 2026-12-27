@@ -5,7 +5,6 @@
  */
 #import "FLSavedMessagesController.h"
 #import "FLSavedMessages.h"
-#import "FLMessageOptionsPanel.h"
 #import "FLMainWindowController.h"
 #import <GNUstepBase/GNUstep.h>
 
@@ -60,7 +59,8 @@ static const CGFloat FLMiniButtonWidth = 28.0;
 {
   FLPaneView *content;
   NSTableColumn *column;
-  NSRect frame = NSMakeRect(240, 240, 560, 340);
+  NSRect frame = NSMakeRect(240, 240, 560, 420);
+  CGFloat minWidth;
 
   self = [super init];
   if (self == nil)
@@ -73,7 +73,6 @@ static const CGFloat FLMiniButtonWidth = 28.0;
                                             defer: NO];
   [_window setTitle: _(@"Saved Messages")];
   [_window setReleasedWhenClosed: NO];
-  [_window setMinSize: NSMakeSize(480, 240)];
   [_window setFrameAutosaveName: @"FLSavedMessagesWindow"];
   [_window setDelegate: (id)self];
   content = AUTORELEASE([[FLPaneView alloc] initWithFrame: NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))]);
@@ -112,7 +111,8 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   [_add setBezelStyle: NSRegularSquareBezelStyle];
   _remove = [self button: @"-" action: @selector(remove:)];
   [_remove setBezelStyle: NSRegularSquareBezelStyle];
-  _options = [self button: _(@"Options...") action: @selector(changeOptions:)];
+  _presentation = [[FLMessageOptionsFields alloc] initInView: content];
+  [_presentation setTarget: self action: @selector(presentationChanged:)];
   _send = [self button: _(@"Send") action: @selector(send:)];
   _target = AUTORELEASE([[NSTextField alloc] initWithFrame: NSZeroRect]);
   [_target setBezeled: NO];
@@ -123,6 +123,15 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   [_target setTextColor: [NSColor disabledControlTextColor]];
   [[_target cell] setLineBreakMode: NSLineBreakByTruncatingTail];
   [content addSubview: _target];
+
+  /* No row of the presentation is cut, in any language. */
+  minWidth = 2 * FL_CONTENT_SIDE_MARGIN + [FLPane widthOfLabels: [_presentation labels]] + FL_SPACE_8
+    + [_presentation widthOfControls];
+  [_window setContentMinSize: NSMakeSize(minWidth, 320)];
+  if (NSWidth([content frame]) < minWidth)
+    {
+      [_window setContentSize: NSMakeSize(minWidth, NSHeight(frame))];
+    }
 
   /* After the subviews exist: the view lays itself out through us from now on. */
   [content setOwner: self];
@@ -145,6 +154,10 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   [_table setDataSource: nil];
   [_table setDelegate: nil];
   [_window setDelegate: nil];
+  RELEASE(_presentation);
+  RELEASE(_shownOptions);
+  RELEASE(_shownMessage);
+  RELEASE(_problem);
   RELEASE(_window);
   [super dealloc];
 }
@@ -154,24 +167,27 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   _main = controller;
 }
 
-/* Top-down (the content view is flipped): the list, the two small buttons against its lower edge, then the
-   line that sends. */
+/* Top-down (the content view is flipped): the list, the two small buttons against its lower edge, how the
+   selected message is presented, then the line that sends. */
 - (void)layoutInBounds: (NSRect)bounds
 {
   CGFloat left = FL_CONTENT_SIDE_MARGIN;
   CGFloat right = NSWidth(bounds) - FL_CONTENT_SIDE_MARGIN;
   CGFloat sendY = NSHeight(bounds) - FL_CONTENT_BOTTOM_MARGIN - FL_BUTTON_HEIGHT;
-  CGFloat miniY = sendY - FL_SPACE_16 - FL_BUTTON_HEIGHT - FL_SPACE_8;
+  CGFloat presentationY = sendY - FL_SPACE_8 - (CGFloat)[[_presentation labels] count] * FL_ROW_PITCH;
+  CGFloat miniY = presentationY - FL_SPACE_16 - FL_BUTTON_HEIGHT;
   CGFloat buttonsX = [FLPane placeButtons: [NSArray arrayWithObject: _send] endingAt: right y: sendY];
 
   [_scroll setFrame: NSMakeRect(left, FL_CONTENT_TOP_MARGIN, right - left, miniY - FL_CONTENT_TOP_MARGIN)];
   [_add setFrame: NSMakeRect(left, miniY, FLMiniButtonWidth, FL_BUTTON_HEIGHT)];
   /* One point over the other: two outlines side by side would read as a double line. */
   [_remove setFrame: NSMakeRect(left + FLMiniButtonWidth - 1, miniY, FLMiniButtonWidth, FL_BUTTON_HEIGHT)];
+  [_presentation layoutAtY: presentationY
+                    labelX: left
+                labelWidth: [FLPane widthOfLabels: [_presentation labels]]
+                 modeRight: right
+                     right: right];
   [_target setFrame: NSMakeRect(left, sendY + 4, buttonsX - FL_SPACE_12 - left, FL_SMALL_LABEL_HEIGHT)];
-  /* With the list, like the two buttons at its other corner: it changes the selected row, it sends nothing. */
-  [_options setFrame: NSMakeRect(right - [FLPane widthOfButton: _options], miniY,
-                                 [FLPane widthOfButton: _options], FL_BUTTON_HEIGHT)];
 }
 
 - (NSString *)selectedMessage
@@ -182,6 +198,31 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   return (row >= 0 && row < (NSInteger)[messages count]) ? [messages objectAtIndex: (NSUInteger)row] : nil;
 }
 
+- (FLMessageOptions *)selectedOptions
+{
+  return [self selectedMessage] != nil
+    ? [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)[_table selectedRow]] : nil;
+}
+
+/* The fields show the selected message as the selected device presents it. They are filled only when that
+   differs from what they were filled with, so that a number being typed is not taken out of the user's hands
+   by the list changing underneath. */
+- (void)showPresentation
+{
+  FLDevice *device = [_main selectedDevice];
+  NSString *message = [self selectedMessage];
+  FLMessageOptions *shown = [[self selectedOptions] optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: device]];
+
+  if (shown == _shownOptions || ([shown isEqual: _shownOptions] && [message isEqual: _shownMessage]))
+    {
+      return;
+    }
+  ASSIGN(_shownOptions, shown);
+  ASSIGN(_shownMessage, message);
+  DESTROY(_problem);
+  [_presentation showOptions: [self selectedOptions] device: device];
+}
+
 - (void)updateControls
 {
   FLDevice *device = [_main selectedDevice];
@@ -190,10 +231,17 @@ static const CGFloat FLMiniButtonWidth = 28.0;
     && [device availabilityAtDate: [NSDate date]] != FLAvailabilityOffline;
   BOOL chosen = [self selectedMessage] != nil;
 
+  [self showPresentation];
   [_remove setEnabled: chosen];
-  [_options setEnabled: chosen];
-  [_send setEnabled: chosen && reachable];
-  if (television)
+  [_presentation setEnabled: chosen];
+  [_send setEnabled: chosen && reachable && _problem == nil];
+  /* What keeps the message from being sent is said where the destination is said. */
+  [_target setTextColor: _problem != nil ? [NSColor redColor] : [NSColor disabledControlTextColor]];
+  if (_problem != nil)
+    {
+      [_target setStringValue: _problem];
+    }
+  else if (television)
     {
       [_target setStringValue: [NSString stringWithFormat: reachable ? _(@"Sends to %@") : _(@"%@ cannot be reached"),
                                          [device displayName]]];
@@ -249,10 +297,9 @@ static const CGFloat FLMiniButtonWidth = 28.0;
     }
   if ([[column identifier] isEqualToString: @"options"])
     {
-      FLMessageOptions *options = [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)row];
-
-      /* Only what was chosen: a column that says "as set on the device" in every row says nothing. */
-      return [options isEmpty] ? (NSString *)@"" : [options summary];
+      /* What a message leaves unsaid is shown as the selected device does it. */
+      return [[[[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)row]
+                optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: [_main selectedDevice]]] summary];
     }
   return [messages objectAtIndex: (NSUInteger)row];
 }
@@ -367,37 +414,25 @@ static const CGFloat FLMiniButtonWidth = 28.0;
     }
 }
 
-- (FLMessageOptions *)selectedOptions
+/* Kept with the message as soon as it is something a device takes; until then it is not sent either. */
+- (void)presentationChanged: (id)sender
 {
-  return [self selectedMessage] != nil
-    ? [[FLSavedMessages sharedMessages] optionsAtIndex: (NSUInteger)[_table selectedRow]] : nil;
-}
+  FLSavedMessages *saved = [FLSavedMessages sharedMessages];
+  NSString *problem = nil;
+  FLMessageOptions *options = [_presentation optionsWithProblem: &problem];
 
-- (void)changeOptions: (id)sender
-{
   if ([self selectedMessage] == nil)
     {
       return;
     }
-  _optionsRow = [_table selectedRow];
-  [[FLMessageOptionsPanel sharedPanel] beginSheetForWindow: _window
-                                                   options: [self selectedOptions]
-                                                    device: [_main selectedDevice]
-                                                    target: self
-                                                    action: @selector(takeOptions:)];
-}
-
-- (void)takeOptions: (FLMessageOptions *)options
-{
-  FLSavedMessages *saved = [FLSavedMessages sharedMessages];
-  NSString *problem = nil;
-
-  /* The sheet blocks this window, so the row it was opened for is still the same message. */
-  if (_optionsRow >= 0 && _optionsRow < (NSInteger)[[saved messages] count]
-      && ![saved setOptions: options atIndex: (NSUInteger)_optionsRow problem: &problem])
+  if (options != nil && ![options isEqual: _shownOptions])
     {
-      [self complain: problem];
+      /* Before the list announces the change: the fields already show this. */
+      ASSIGN(_shownOptions, options);
+      [saved setOptions: options atIndex: (NSUInteger)[_table selectedRow] problem: &problem];
     }
+  ASSIGN(_problem, problem);
+  [self updateControls];
 }
 
 - (void)send: (id)sender
@@ -406,7 +441,7 @@ static const CGFloat FLMiniButtonWidth = 28.0;
   NSString *problem = nil;
 
   [_main sendCommand: [FLCommand showMessage: [self selectedMessage]
-                                     options: [self selectedOptions]
+                                     options: [[self selectedOptions] optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: device]]
                                       device: device
                                      problem: &problem]
             toDevice: device
