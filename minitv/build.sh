@@ -42,7 +42,7 @@ mkdir "$b/model/assets/fonts"
 unzip -j -q "$lib"/freefont-ttf-*.zip "*/FreeSansBold.ttf" -d "$b/model/assets/fonts"
 # The dedicated adb key, paired with the TV once, that lets minitv drive power and volume through local adbd. It is
 # kept out of the tree; pass its path in MINITV_ADB_KEY. A build without it simply ships no power/volume-over-adb.
-if [ -n "$MINITV_ADB_KEY" ] && [ -f "$MINITV_ADB_KEY" ]; then
+if [ -n "${MINITV_ADB_KEY:-}" ] && [ -f "$MINITV_ADB_KEY" ]; then
 	cp "$MINITV_ADB_KEY" "$b/model/assets/adb-key"
 else
 	echo "note: MINITV_ADB_KEY not set or missing; building without the adb key (no power/volume over adb)" >&2
