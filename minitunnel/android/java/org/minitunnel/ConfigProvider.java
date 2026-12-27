@@ -19,9 +19,12 @@ import java.io.IOException;
 
 /** The way in for "minitunnel provision --app": without root, adb cannot reach this app's files. */
 public final class ConfigProvider extends ContentProvider {
-	static final String CONFIG = "config.json";
 	private static final String AUTHORIZED = "authorized_keys";
 	private static final String PUBLIC = "device.pub";
+	// "provision --app" proposes a configuration and reads what the service made of it (device.TakeProvisioned):
+	// the service keeps a broker login that set-login gave the device, which no PC can know for sure.
+	private static final String PROPOSAL = "provision.json";
+	private static final String TAKEN = "provision.done";
 
 	/** The binary's directory. It refuses one that others may enter, as those of Context.getDir() are (0771). */
 	static File dir(Context ctx) {
@@ -45,7 +48,7 @@ public final class ConfigProvider extends ContentProvider {
 	public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
 		String name = uri.getLastPathSegment();
 		File file = new File(dir(getContext()), String.valueOf(name));
-		if (mode.equals("r") && (AUTHORIZED.equals(name) || PUBLIC.equals(name))) {
+		if (mode.equals("r") && (AUTHORIZED.equals(name) || PUBLIC.equals(name) || TAKEN.equals(name))) {
 			try {
 				if (AUTHORIZED.equals(name)) {
 					file.createNewFile();
@@ -55,7 +58,7 @@ public final class ConfigProvider extends ContentProvider {
 			}
 			return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
 		}
-		if (mode.startsWith("w") && (AUTHORIZED.equals(name) || CONFIG.equals(name))) {
+		if (mode.startsWith("w") && (AUTHORIZED.equals(name) || PROPOSAL.equals(name))) {
 			return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY
 					| ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE);
 		}

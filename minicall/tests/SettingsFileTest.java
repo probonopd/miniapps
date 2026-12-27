@@ -40,7 +40,43 @@ final class SettingsFileTest {
 		}
 	}
 
+	private static String login(String old, String login) throws IOException {
+		return new String(SettingsFile.login(bytes(old), bytes(login)), StandardCharsets.UTF_8);
+	}
+
+	private static boolean loginRefused(String old, String login) {
+		try {
+			login(old, login);
+			return false;
+		} catch (IOException e) {
+			return true;
+		}
+	}
+
+	/** A new broker login replaces the old one and nothing else. */
+	private static void loginChange() throws IOException {
+		String old = "# notes\r\ndisplay-name=Echo\n# the broker\nmqtt-host=old.example\nmqtt-user=old\n"
+				+ "mqtt-password=old#pw  # comment\nmqtt-topic=minicall/echo\n#mqtt-tls=off\ncontact=Oma=web:Oma\n";
+		String next = "id=0123456789abcdef0123456789abcdef\nmqtt-host=new.example\nmqtt-port=8883\nmqtt-user=new\n"
+				+ "mqtt-password=n=e#w\nmqtt-tls=on\n";
+		String block = "mqtt-host=new.example\nmqtt-port=8883\nmqtt-user=new\nmqtt-password=n=e#w\nmqtt-tls=on\n";
+		check("the login is replaced where it was, the rest stays byte for byte", login(old, next).equals(
+				"# notes\r\ndisplay-name=Echo\n# the broker\n" + block
+						+ "mqtt-topic=minicall/echo\n#mqtt-tls=off\ncontact=Oma=web:Oma\n"));
+		check("the topic is not touched", SettingsFile.value(bytes(login(old, next)), "mqtt-topic").equals("minicall/echo"));
+		check("the new password is read back whole",
+				SettingsFile.value(bytes(login(old, next)), "mqtt-password").equals("n=e#w"));
+		check("changing twice leaves one login", login(login(old, next), next).equals(login(old, next)));
+		check("a login as the last line without a line break",
+				login("display-name=x\nmqtt-host=h", next).equals("display-name=x\n" + block));
+		check("the id is read", SettingsFile.value(bytes(next), "id").equals("0123456789abcdef0123456789abcdef"));
+		check("half a login is refused", loginRefused(old, next.replace("mqtt-port=8883\n", "")));
+		check("another setting in the login file is refused", loginRefused(old, next + "mqtt-topic=other\n"));
+		check("settings without a broker are refused", loginRefused("display-name=x\n", next));
+	}
+
 	public static void main(String[] args) throws IOException {
+		loginChange();
 		String tv = "contact=AI PONT=mqtt:tv/c/call\n";
 		check("the old text stays, the contact goes behind it", add(OLD, tv).equals(OLD + tv));
 		check("no line break at the end", add(OLD.trim(), tv).equals(OLD.trim() + "\n" + tv));

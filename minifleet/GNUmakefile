@@ -34,6 +34,8 @@ Fleet_OBJC_FILES = \
 	FLCallHelper.m \
 	FLCallMedia.m \
 	FLCallWindowController.m \
+	FLLoginChange.m \
+	FLLoginSheet.m \
 	FLSavedMessages.m \
 	FLMQTTClient.m \
 	FLPane.m \

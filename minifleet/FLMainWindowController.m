@@ -10,7 +10,11 @@
 #import "FLListPanes.h"
 #import "FLTextPanes.h"
 #import "FLBrokerSettings.h"
+#import "FLCallSetup.h"
 #import <GNUstepBase/GNUstep.h>
+
+/* How long the list of minitunnel's devices is believed: menus are validated far more often than it changes. */
+static const NSTimeInterval FLLoginNamesAge = 10;
 
 static const CGFloat FLHeaderHeight = 58.0;
 /* How long a remark about one action stays in the status bar before the connection state returns. */
@@ -56,6 +60,9 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   [_callWindow close];
   RELEASE(_callWindow);
   RELEASE(_callSetup);
+  RELEASE(_loginSheet);
+  RELEASE(_loginNames);
+  RELEASE(_loginNamesDate);
   [_client setDelegate: nil];
   [_client stop];
   RELEASE(_client);
@@ -625,6 +632,60 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   [_callSetup beginOnWindow: _window];
 }
 
+#pragma mark - Login change
+
+/* The name minitunnel knows the device by, nil when it does not know it (then its login cannot be changed from
+   here: a phone's call app, a device never provisioned on this computer). */
+- (NSString *)loginNameOfDevice: (FLDevice *)device fresh: (BOOL)fresh problem: (NSString **)problem
+{
+  if (device == nil)
+    {
+      return nil;
+    }
+  if (fresh || _loginNamesDate == nil || -[_loginNamesDate timeIntervalSinceNow] > FLLoginNamesAge)
+    {
+      ASSIGN(_loginNames, [FLLoginChange namesByTopicWithTool: [[FLCallSetup sharedSetup] signerPath] problem: problem]);
+      ASSIGN(_loginNamesDate, [NSDate date]);
+    }
+  return [_loginNames objectForKey: [device topic]];
+}
+
+- (BOOL)isChangingLogin
+{
+  return [_loginSheet isBusy];
+}
+
+- (void)showLoginChange: (id)sender
+{
+  FLDevice *device = [self selectedDevice];
+  NSString *problem = nil;
+  NSString *name;
+
+  if ([_loginSheet isOpen])
+    {
+      return;
+    }
+  /* Asked anew: the menu's answer may be seconds old, and the name decides which device is changed. */
+  name = [self loginNameOfDevice: device fresh: YES problem: &problem];
+  if (name == nil)
+    {
+      [self showProblem: problem != nil ? problem
+        : [NSString stringWithFormat: _(@"minitunnel on this computer does not know %@."), [device displayName]]];
+      return;
+    }
+  /* Built anew each time: it is for this device, and no secret typed for another one stays in it. */
+  ASSIGN(_loginSheet, AUTORELEASE([[FLLoginSheet alloc] initWithTool: [[FLCallSetup sharedSetup] signerPath]
+                                                                name: name
+                                                          deviceName: [device displayName]]));
+  [_loginSheet beginOnWindow: _window];
+}
+
+- (BOOL)windowShouldClose: (id)sender
+{
+  /* Closing the window ends the app and with it the command, at whatever step it is. */
+  return ![self isChangingLogin];
+}
+
 #pragma mark - Menus
 
 - (FLDevice *)selectedTelevision
@@ -702,6 +763,12 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   if (sel_isEqual(action, @selector(showCallSetup:)))
     {
       return [_window isVisible];
+    }
+  if (sel_isEqual(action, @selector(showLoginChange:)))
+    {
+      /* Needs no connection of Fleet's own: the command makes its own way to the device. */
+      return [_window isVisible] && ![_loginSheet isOpen]
+        && [self loginNameOfDevice: [self selectedDevice] fresh: NO problem: NULL] != nil;
     }
   if (sel_isEqual(action, @selector(startBabyphone:)) || sel_isEqual(action, @selector(startCall:)))
     {

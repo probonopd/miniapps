@@ -301,7 +301,7 @@ final class Settings {
 	}
 
 	static Settings load(Context ctx) throws IOException {
-		File priv = new File(ctx.getFilesDir(), "minicall.conf");
+		File priv = file(ctx);
 		File card = new File(CARD_FILE);
 		if (card.isFile()) {
 			byte[] data = readAll(card);
@@ -326,6 +326,16 @@ final class Settings {
 			Log.i(TAG, "contacts added from " + add);
 		}
 		return parse(readAll(priv), telephony(ctx));
+	}
+
+	/** The app's private copy of the settings. */
+	static File file(Context ctx) {
+		return new File(ctx.getFilesDir(), "minicall.conf");
+	}
+
+	/** The settings in data, which is not stored anywhere by this. */
+	static Settings parse(Context ctx, byte[] data) throws IOException {
+		return parse(data, telephony(ctx));
 	}
 
 	private static Settings parse(byte[] data, boolean telephony) throws IOException {

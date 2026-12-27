@@ -25,10 +25,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/probonopd/miniapps/minitunnel/internal/atomicfile"
 	"github.com/probonopd/miniapps/minitunnel/internal/broker"
 	"github.com/probonopd/miniapps/minitunnel/internal/gateway"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
+	"github.com/probonopd/miniapps/minitunnel/internal/login"
 	"github.com/probonopd/miniapps/minitunnel/internal/remote"
 	"github.com/probonopd/miniapps/minitunnel/internal/signal"
 )
@@ -50,6 +52,9 @@ type Config struct {
 	Broker  broker.Config `json:"broker"`
 	STUN    []string      `json:"stun"`
 	Gateway GatewayConfig `json:"gateway"`
+	// The id of the login change (set-login) that put Broker's login here; empty: it is the one provisioning
+	// copied from minitv. Provisioning again keeps a login that was changed this way (see package provision).
+	LoginID string `json:"login_id,omitempty"`
 }
 
 // GatewayConfig: which apps may use the broker connection (root may always), and the discovery prefix they may
@@ -110,10 +115,30 @@ type Service struct {
 	logger   *log.Logger
 	// The one tunnel at a time; held only while renewed (lease.go).
 	lease *lease
-	// The broker connection; replaced when the device's last will changes (MQTT fixes it at connect).
+	// The device's topic and STUN servers, which never change while the service runs (cfg's login can: login.go).
+	topics broker.Config
+	stun   []string
+	// The broker connection with the login of config.json; replaced when the device's last will changes (MQTT
+	// fixes it at connect) and when a login change is committed. clientMu also guards cfg from Run on.
 	clientMu sync.Mutex
 	client   *broker.Client
-	gw       *gateway.Gateway
+	// Held while client is replaced (closed and made again): a new will and a committed login can come together.
+	replaceMu sync.Mutex
+	// A second connection, with the login a change is trying out (login.go); nil otherwise.
+	next *broker.Client
+	// The connection the apps use: client, or next during a trial and until the new client is up after a commit.
+	active *broker.Client
+	// next's login is in config.json: the client that is being made with it takes the apps over.
+	committed bool
+	// Held (shared) while an app's message is published.
+	publishing sync.RWMutex
+	// What the apps reported over a trial's connection (login.go).
+	reportsMu sync.Mutex
+	reports   *reports
+	gw        *gateway.Gateway
+	// The login change in progress, if any (login.go).
+	loginMu sync.Mutex
+	change  *change
 	// The apps that may use the gateway, by uid (read while the service was still root; see AppUIDs).
 	appUIDs map[int]string
 	// Refused requests are counted and logged at most once a minute, so that a flood does not fill the log.
@@ -136,10 +161,17 @@ func LoadOrCreateKey(dir string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	pub := keys.Encode(k.Public().(ed25519.PublicKey)) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, PublicFile), []byte(pub), 0o644); err != nil {
+	if err := atomicfile.Write(filepath.Join(dir, PublicFile), []byte(pub), 0o644); !inPlace(err) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// inPlace tells whether a write has put the new content where its readers find it: also when the directory could
+// not be flushed afterwards (atomicfile.ErrNotSynced). Whoever then went on as if nothing was written would be out
+// of step with the file, so every write of the service is judged by this.
+func inPlace(err error) bool {
+	return err == nil || errors.Is(err, atomicfile.ErrNotSynced)
 }
 
 // New prepares the service from its directory (mode 0700, owned by the service's own user).
@@ -167,8 +199,12 @@ func New(dir string, out io.Writer) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{dir: dir, cfg: cfg, key: k, logger: log.New(io.MultiWriter(out, logFile), "minitunnel: ", log.LstdFlags),
-		lease: &lease{timeout: leaseTime()}}, nil
+	s := &Service{dir: dir, cfg: cfg, key: k, logger: log.New(io.MultiWriter(out, logFile), "minitunnel: ", log.LstdFlags),
+		lease: &lease{timeout: leaseTime()}, topics: broker.Config{Topic: cfg.Broker.Topic}, stun: cfg.STUN}
+	if err := s.discardUnfinished(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // leaseTime: a tunnel renews its lease at every recheck; three missed rechecks and it is taken over.
@@ -245,9 +281,9 @@ func (s *Service) PublicKey() ed25519.PublicKey { return s.key.Public().(ed25519
 
 // Run serves until ctx ends.
 func (s *Service) Run(ctx context.Context) error {
-	broker.Logger = s.logger
-	s.logger.Printf("started, key %s, topic %s", keys.Fingerprint(s.PublicKey()), s.cfg.Broker.Requests())
-	s.gw = gateway.New(s.cfg.Broker.Topic, s.cfg.Gateway.discovery(), s.allowed, s.broker, s.deviceWill, s.logger)
+	broker.SetLogger(s.logger)
+	s.logger.Printf("started, key %s, topic %s", keys.Fingerprint(s.PublicKey()), s.topics.Requests())
+	s.gw = gateway.New(s.topics.Topic, s.cfg.Gateway.discovery(), s.allowed, s.broker, s.deviceWill, s.logger)
 	for uid, name := range s.appUIDs {
 		s.logger.Printf("gateway: %s (uid %d) may connect", name, uid)
 	}
@@ -267,11 +303,16 @@ func (s *Service) Run(ctx context.Context) error {
 	}()
 	go s.gw.Serve(ln)
 	<-ctx.Done()
+	// Before the clients are sent away: one that connects again at once must not find the old socket.
+	ln.Close()
+	s.stopLogin()
+	s.gw.Close()
 	s.conn().Close()
 	return nil
 }
 
-// connect makes the broker connection, with the device's last will when an app has given one.
+// connect makes the broker connection with the login of the configuration, and the device's last will when an app
+// has given one. It replaces the one before, which the caller has closed.
 func (s *Service) connect() error {
 	var will *broker.Will
 	if data, err := os.ReadFile(filepath.Join(s.dir, WillFile)); err == nil {
@@ -280,28 +321,117 @@ func (s *Service) connect() error {
 			will = &w
 		}
 	}
-	cl, err := broker.ConnectWith(s.cfg.Broker, "minitunnel-device", broker.Options{
+	s.clientMu.Lock()
+	cfg := s.cfg.Broker
+	s.clientMu.Unlock()
+	// The connection can be up, and its callback running, before it is noted below as the service's own. The
+	// callback decides by that note whether the apps are on this connection, so it waits for it: on a loaded
+	// device it otherwise found "not the apps' connection" now and then, and the apps were never told that the
+	// broker is there.
+	noted := make(chan struct{})
+	defer close(noted)
+	cl, err := broker.ConnectWith(cfg, "minitunnel-device", broker.Options{
 		Will:     will,
 		Instance: s.instance(),
 		OnConnect: func(cl *broker.Client) {
-			if err := cl.Subscribe(s.cfg.Broker.Requests(), s.request); err != nil {
-				s.logger.Printf("subscribe: %v", err)
-				return
-			}
-			if sum, err := SelfSum(); err == nil {
-				os.WriteFile(filepath.Join(s.dir, HealthyFile), []byte(sum+"\n"), 0o644)
-			}
-			s.gw.SetConnected(true)
+			<-noted
+			s.connected(cl, cfg)
 		},
-		OnLost: func() { s.gw.SetConnected(false) },
+		OnLost: s.lost,
 	})
 	if err != nil {
 		return err
 	}
+	if connectPause != nil {
+		connectPause()
+	}
 	s.clientMu.Lock()
+	// The apps follow, unless they are on a trial's connection.
+	if s.active == s.client {
+		s.active = cl
+	}
 	s.client = cl
 	s.clientMu.Unlock()
 	return nil
+}
+
+// connectPause, in the tests only, runs between making the configuration's connection and noting it.
+var connectPause func()
+
+// connected runs each time the configuration's connection comes up; with is the login that connection was made
+// with.
+func (s *Service) connected(cl *broker.Client, with broker.Config) {
+	// Replaced while it was connecting (a new will, a committed login): the newer connection does all this.
+	if cl.Closed() {
+		return
+	}
+	// The apps first: they need nothing but the connection, and a login that may not have the device's tunnel
+	// requests (or not yet) must not keep minitv off the broker as well.
+	if s.isActive(cl) {
+		s.gw.SetConnected(true)
+	}
+	// Without this subscription no tunnel request arrives, and nothing else would ever make it again while the
+	// connection holds: a broker that was busy, or whose permissions were put right a minute later, must not
+	// leave the device unreachable until its next reboot.
+	logged := ""
+	for wait := broker.RetryFirst; ; wait = min(2*wait, broker.RetryMax) {
+		err := cl.Subscribe(s.topics.Requests(), func(p []byte) { s.request(cl, p) })
+		if err == nil {
+			break
+		}
+		if err.Error() != logged {
+			logged = err.Error()
+			s.logger.Printf("subscribe: %v; trying again", err)
+		}
+		time.Sleep(wait)
+		// Lost in the meantime: when it is back this runs again, from its start.
+		if cl.Closed() || !cl.Connected() {
+			return
+		}
+	}
+	if logged != "" && s.isActive(cl) {
+		// What kept the device from its requests (permissions that were put right a moment later) may have kept
+		// the apps from their subscriptions too: those are made again.
+		s.gw.SetConnected(true)
+	}
+	if sum, err := SelfSum(); err == nil {
+		// Whole or not at all: the update script reads it to decide about a rollback.
+		if err := atomicfile.Write(filepath.Join(s.dir, HealthyFile), []byte(sum+"\n"), 0o644); err != nil {
+			s.logger.Printf("%s: %v", HealthyFile, err)
+		}
+	}
+	s.clientMu.Lock()
+	var retire *broker.Client
+	// Only now that this connection hears the tunnel requests: until then the trial's connection is the one that
+	// does.
+	// After a commit the apps stay on the trial's connection until this one, with the same login, the device's
+	// own client id and its last will, is up: there is no moment without a connection.
+	// Only that one: the connection with the login from before the commit can come back in the moment before it
+	// is closed, and the apps must not go back to a login that is no longer the device's.
+	if s.next != nil && s.committed && with == s.cfg.Broker {
+		retire, s.next, s.committed = s.next, nil, false
+		s.active = cl
+	}
+	s.clientMu.Unlock()
+	if retire != nil {
+		s.gw.SetConnected(true)
+		retire.Close()
+		s.logger.Printf("login change: the apps are on the device's own connection again")
+	}
+}
+
+// lost runs when a connection breaks: the configuration's (which connects again by itself) or a trial's.
+func (s *Service) lost(cl *broker.Client) {
+	if s.isActive(cl) {
+		s.gw.SetConnected(false)
+	}
+	s.clientMu.Lock()
+	trial := cl == s.next && !s.committed
+	s.clientMu.Unlock()
+	if trial {
+		// A new login whose connection does not hold is not one to move to; the old one is still there.
+		go s.rollback("", "the connection with the new login was lost")
+	}
 }
 
 // instance names this device in its broker client id (broker.Options.Instance): from its key, which no other
@@ -317,7 +447,53 @@ func (s *Service) conn() *broker.Client {
 	return s.client
 }
 
-func (s *Service) broker() gateway.Broker { return s.conn() }
+func (s *Service) isActive(cl *broker.Client) bool {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	return s.active == cl
+}
+
+// broker is the connection the apps use now, for the gateway.
+func (s *Service) broker() gateway.Broker {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	return appBroker{s, s.active}
+}
+
+// appBroker is one broker connection as the gateway sees it. During a login change two connections hold the
+// apps' subscriptions for a moment; only the active one's messages reach the apps, so that none arrives twice (a
+// command like "power" must not run twice).
+type appBroker struct {
+	s  *Service
+	cl *broker.Client
+}
+
+// PublishRetained uses the connection the apps are on in this moment, which may no longer be the one the gateway
+// asked for a moment ago: once a trial has moved the apps (loginTrial waits here for that), nothing of theirs
+// goes out with the old login any more.
+func (a appBroker) PublishRetained(topic string, payload []byte, retain bool) error {
+	a.s.publishing.RLock()
+	defer a.s.publishing.RUnlock()
+	a.s.clientMu.Lock()
+	cl := a.s.active
+	a.s.clientMu.Unlock()
+	if err := cl.PublishRetained(topic, payload, retain); err != nil {
+		return err
+	}
+	a.s.reported(cl, topic, payload)
+	return nil
+}
+
+func (a appBroker) SubscribeAll(filter string, handle func(topic string, payload []byte, retained bool)) error {
+	return a.cl.SubscribeAll(filter, func(topic string, payload []byte, retained bool) {
+		if a.s.isActive(a.cl) {
+			handle(topic, payload, retained)
+		}
+	})
+}
+
+func (a appBroker) Unsubscribe(filter string) { a.cl.Unsubscribe(filter) }
+func (a appBroker) Connected() bool           { return a.cl.Connected() }
 
 func (s *Service) allowed(uid int) bool {
 	_, ok := s.appUIDs[uid]
@@ -335,16 +511,29 @@ func (s *Service) deviceWill(w broker.Will) {
 	if old, err := os.ReadFile(p); err == nil && string(old) == string(data) {
 		return
 	}
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	if err := atomicfile.Write(p, data, 0o600); err != nil {
 		s.logger.Printf("gateway: %s: %v", WillFile, err)
-		return
+		if !inPlace(err) {
+			return
+		}
 	}
 	s.logger.Printf("gateway: new device will on %s, connecting again", w.Topic)
-	s.conn().Close()
-	s.gw.SetConnected(false)
-	if err := s.connect(); err != nil {
+	if err := s.reconnect(); err != nil {
 		s.logger.Printf("gateway: reconnect: %v", err)
 	}
+}
+
+// reconnect closes the configuration's connection and makes it again, with the will and the login of now.
+func (s *Service) reconnect() error {
+	s.replaceMu.Lock()
+	defer s.replaceMu.Unlock()
+	old := s.conn()
+	wasActive := s.isActive(old)
+	old.Close()
+	if wasActive {
+		s.gw.SetConnected(false)
+	}
+	return s.connect()
 }
 
 // SelfSum is the SHA-256 of the running binary (what an update compares).
@@ -392,8 +581,9 @@ func (s *Service) countRefused(err error, b signal.Body) {
 	s.refusedLast = time.Now()
 }
 
-// request handles one message on the request topic. Nothing that fails the checks is answered.
-func (s *Service) request(payload []byte) {
+// request handles one message on the request topic, which came over the connection via. Nothing that fails the
+// checks is answered.
+func (s *Service) request(via *broker.Client, payload []byte) {
 	if s.disabled() {
 		return
 	}
@@ -407,7 +597,7 @@ func (s *Service) request(payload []byte) {
 		return
 	}
 	if b.Relay {
-		s.refuse(b, from, "relay is not available on this device yet")
+		s.refuse(via, b, from, "relay is not available on this device yet")
 		return
 	}
 	var peer atomic.Pointer[link.Peer]
@@ -418,27 +608,29 @@ func (s *Service) request(payload []byte) {
 		}
 	})
 	if !ok {
-		s.refuse(b, from, signal.ReasonBusy)
+		s.refuse(via, b, from, signal.ReasonBusy)
 		return
 	}
 	go func() {
 		defer s.lease.release(t)
-		s.session(b, from, t, &peer)
+		s.session(via, b, from, t, &peer)
 	}()
 }
 
-func (s *Service) refuse(req signal.Body, to ed25519.PublicKey, reason string) {
+func (s *Service) refuse(via *broker.Client, req signal.Body, to ed25519.PublicKey, reason string) {
 	s.logger.Printf("refused %s from %s: %s", req.Session[:8], keys.Fingerprint(to), reason)
-	s.reply(req, to, signal.Body{Kind: signal.KindRefuse, Reason: reason})
+	s.reply(via, req, to, signal.Body{Kind: signal.KindRefuse, Reason: reason})
 }
 
-func (s *Service) reply(req signal.Body, to ed25519.PublicKey, b signal.Body) {
+// reply answers over the connection the request came on: during a login change the PC may be on either login, and
+// the two can be on different brokers.
+func (s *Service) reply(via *broker.Client, req signal.Body, to ed25519.PublicKey, b signal.Body) {
 	b.Session = req.Session
 	b.Re = req.Nonce
 	b.To = keys.Encode(to)
 	msg, _, err := signal.Seal(s.key, b, time.Now())
 	if err == nil {
-		err = s.conn().Publish(s.cfg.Broker.Replies(req.Session), msg)
+		err = via.Publish(s.topics.Replies(req.Session), msg)
 	}
 	if err != nil {
 		s.logger.Printf("reply %s: %v", req.Session[:8], err)
@@ -459,16 +651,16 @@ func waitAtMost(wg *sync.WaitGroup, d time.Duration) {
 
 // session runs one tunnel from answer to end. It renews the lease at every recheck: if this loop ever stops
 // (whatever the reason), the lease runs out and the next request closes this tunnel and takes over.
-func (s *Service) session(req signal.Body, owner ed25519.PublicKey, t *tenancy, holder *atomic.Pointer[link.Peer]) {
+func (s *Service) session(via *broker.Client, req signal.Body, owner ed25519.PublicKey, t *tenancy, holder *atomic.Pointer[link.Peer]) {
 	who := keys.Fingerprint(owner)
-	peer, answer, err := link.Answer(s.cfg.STUN, req.SDP)
+	peer, answer, err := link.Answer(s.stun, req.SDP)
 	if err != nil {
-		s.refuse(req, owner, "no connection possible: "+err.Error())
+		s.refuse(via, req, owner, "no connection possible: "+err.Error())
 		return
 	}
 	holder.Store(peer)
 	defer peer.Close()
-	s.reply(req, owner, signal.Body{Kind: signal.KindAnswer, SDP: answer})
+	s.reply(via, req, owner, signal.Body{Kind: signal.KindAnswer, SDP: answer})
 	ctx, cancel := context.WithTimeout(context.Background(), connectLimit)
 	err = peer.WaitConnected(ctx)
 	cancel()
@@ -519,6 +711,15 @@ func (s *Service) session(req signal.Body, owner ed25519.PublicKey, t *tenancy, 
 					if err := remote.Serve(c); err != nil {
 						s.logger.Printf("tunnel %s: command: %v", req.Session[:8], err)
 					}
+				}()
+			case login.Label:
+				// A change of the broker login, which the device tries out before it takes it over (login.go).
+				s.logger.Printf("tunnel %s: login channel", req.Session[:8])
+				last.Store(time.Now().UnixNano())
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					s.serveLogin(c, owner)
 				}()
 			default:
 				// A channel for anything else is closed unanswered.

@@ -85,6 +85,23 @@ sudo gmake install GNUSTEP_INSTALLATION_DOMAIN=SYSTEM
 The tests also need `python3`, `openssl` and `../minicall/tests/minibroker.py`. They run against a fake fleet on this
 computer, never against a real broker.
 
+## Changing a device's MQTT login
+
+Device > Change MQTT Login... gives the selected device a new server, port, user name and password. Fleet only starts
+`minitunnel NAME set-login` (the minitunnel inside the app, see `../minitunnel/LOGIN-CONTRACT.md`) and shows what it
+reports: this computer first logs in with the new login itself, then the device tests it on a second connection, and
+only a login proven in both directions is taken into use. "Test Only" runs the checks and changes nothing.
+
+- The menu item is available for devices that minitunnel on this computer knows (`minitunnel list`, matched by topic)
+- The password goes to the command on its standard input, never as an argument
+- Cancel stops only where nothing is lost; while the device takes the new login into use it is not available
+- Fleet's own login (Preferences) is not changed; change it when every device uses the new one
+- When the command cannot tell which login the device has (it did not answer after the commit), Fleet says so: keep
+  both logins at the broker and press Test Only once the device is reachable; minitunnel then asks the device
+
+`Tests/real-set-login.sh` runs Fleet's reader of that command against the real `../minitunnel/build/minitunnel`, with
+minitunnel's own test broker and a device on the loopback interface and a temporary configuration directory.
+
 ## Broker settings
 
 Fleet opens Preferences at the first start. Enter server, port, user name, password and, if needed, a certificate

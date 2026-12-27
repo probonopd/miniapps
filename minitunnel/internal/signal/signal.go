@@ -33,6 +33,10 @@ const (
 	KindRequest = "request" // PC to device: open a tunnel, with the WebRTC offer
 	KindAnswer  = "answer"  // device to PC: accepted, with the WebRTC answer
 	KindRefuse  = "refuse"  // device to PC: a trusted key, but not now (busy, switched off), with a reason
+	// A change of the device's broker login (package login): the PC, logged in with the new login, asks through
+	// the broker; the device answers on the connection it made with that login. Session is the change's id.
+	KindLoginConfirm   = "login-confirm"
+	KindLoginConfirmed = "login-confirmed"
 )
 
 // ReasonBusy is the refusal while another tunnel is open; the PC may ask again shortly.

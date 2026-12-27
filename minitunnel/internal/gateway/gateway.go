@@ -66,6 +66,8 @@ type Gateway struct {
 	clients map[*client]bool
 	// Subscriptions on the broker, with how many clients want each.
 	subs map[string]int
+	// The service stops: no client is taken any more.
+	closed bool
 }
 
 // New makes a gateway for the device topic and the Home Assistant discovery prefix. allowed decides by the peer's
@@ -105,6 +107,11 @@ func (g *Gateway) Serve(ln net.Listener) error {
 		c := &client{g: g, conn: conn, name: fmt.Sprintf("uid %d", uid), out: make(chan []byte, queueLines),
 			subs: map[string]bool{}, gone: make(chan struct{})}
 		g.mu.Lock()
+		if g.closed {
+			g.mu.Unlock()
+			conn.Close()
+			continue
+		}
 		g.clients[c] = true
 		g.mu.Unlock()
 		go c.write()
@@ -116,21 +123,78 @@ func (g *Gateway) Serve(ln net.Listener) error {
 // made again (a clean session forgot them) before the clients hear of it, so that their state goes out complete.
 func (g *Gateway) SetConnected(up bool) {
 	if up {
-		g.mu.Lock()
-		filters := make([]string, 0, len(g.subs))
-		for f := range g.subs {
-			filters = append(filters, f)
-		}
-		g.mu.Unlock()
-		for _, f := range filters {
-			if err := g.broker().SubscribeAll(f, g.deliver); err != nil {
-				g.logger.Printf("gateway: subscribe %s: %v", f, err)
-			}
+		if err := g.Resubscribe(); err != nil {
+			g.logger.Printf("gateway: %v", err)
 		}
 	}
+	g.Notify(up)
+}
+
+// Filters are the subscriptions the clients hold now.
+func (g *Gateway) Filters() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	filters := make([]string, 0, len(g.subs))
+	for f := range g.subs {
+		filters = append(filters, f)
+	}
+	return filters
+}
+
+// Resubscribe makes the clients' subscriptions on the broker connection of now. It tries them all and returns the
+// first failure: a login that may not have one of them must not carry the apps.
+func (g *Gateway) Resubscribe() error {
+	var first error
+	for _, f := range g.Filters() {
+		if err := g.broker().SubscribeAll(f, g.Deliver); err != nil && first == nil {
+			first = fmt.Errorf("subscribe %s: %w", f, err)
+		}
+	}
+	return first
+}
+
+// Notify tells the clients that the broker connection is up or down; after up they send their state again.
+func (g *Gateway) Notify(up bool) {
 	for _, c := range g.all() {
 		c.send(Line{Op: "state", Connected: &up})
 	}
+}
+
+// Close ends every client, when the service stops: one that stayed connected would wait for ever on a service
+// that is gone, instead of connecting to the next one.
+func (g *Gateway) Close() {
+	g.mu.Lock()
+	// A client that was accepted a moment ago and is not in the list yet must not slip through.
+	g.closed = true
+	g.mu.Unlock()
+	for _, c := range g.all() {
+		c.mu.Lock()
+		// The device's own last will tells of the stop; the clients' wills could not be published any more.
+		c.bye = true
+		c.mu.Unlock()
+		c.close()
+	}
+}
+
+// Clients is how many clients are connected.
+func (g *Gateway) Clients() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.clients)
+}
+
+// HasWill tells whether a connected client has left a will on topic: the app that reports the device's state
+// there is running.
+func (g *Gateway) HasWill(topic string) bool {
+	for _, c := range g.all() {
+		c.mu.Lock()
+		has := c.will != nil && c.will.Topic == topic
+		c.mu.Unlock()
+		if has {
+			return true
+		}
+	}
+	return false
 }
 
 // all is a copy of the client set: sending happens outside the lock (a full queue closes the client, which locks).
@@ -144,8 +208,8 @@ func (g *Gateway) all() []*client {
 	return out
 }
 
-// deliver hands a broker message to every client whose subscription matches it.
-func (g *Gateway) deliver(topic string, payload []byte, retained bool) {
+// Deliver hands a broker message to every client whose subscription matches it.
+func (g *Gateway) Deliver(topic string, payload []byte, retained bool) {
 	if !g.Allowed(topic) {
 		return
 	}
@@ -330,7 +394,7 @@ func (c *client) handle(l Line) error {
 		// A second client of the same filter gets no retained messages (the broker sends those to a new
 		// subscription only); our clients never need them from each other.
 		if first {
-			if err := c.g.broker().SubscribeAll(l.Topic, c.g.deliver); err != nil {
+			if err := c.g.broker().SubscribeAll(l.Topic, c.g.Deliver); err != nil {
 				return err
 			}
 		}

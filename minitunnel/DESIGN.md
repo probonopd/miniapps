@@ -246,6 +246,71 @@ projector before minitv moves there.
    connection, its MQTT library and the broker login in its `mqtt.conf` go. Its other settings stay there.
 3. Later, if wanted: minicall (its signaling also subscribes; it would then need the gateway on phones too).
 
+## Changing the broker login (`minitunnel NAME set-login`)
+
+The login is on every device, so it has to be changeable without a visit, and a mistake must not cost the device:
+its only way in from outside is the broker connection that the change replaces. `set-login` therefore never takes
+the working connection away before the new one is proven. What the caller sees is in LOGIN-CONTRACT.md; the steps:
+
+| Step | What happens | If it fails |
+|---|---|---|
+| local | the PC logs in with the new login, subscribes and publishes to itself on the device's topic; with the call app asked for, a user name or password that its settings cannot hold is refused here | nothing was sent |
+| connect | a direct tunnel over the current login (no relay: the password travels in it), login channel | nothing changed |
+| store | the device keeps the candidate in `broker.next.json`, not in its configuration | discarded |
+| probe | the device connects with it on a second connection: name, TLS, login, subscribe, publish and receive | discarded |
+| trial | the apps move to the second connection; the first keeps listening for tunnel requests | back at once |
+| confirm | the PC, on the new login, asks the device (signed), which answers on the new connection | back at once |
+| live | the device's app (minitv) is asked to report again, and a report counts only when the device names it as sent over the new connection and the PC got it through the new login; skipped without such an app | back at once |
+| commit | `config.json` is replaced by one rename; the old login is then in no file of the device | old login, or the new and proven one |
+| record | the PC's device file gets the new login (a note written before the commit says which change is open) | finished by the next command |
+| callapp | minicall gets the login sealed (ECDH P-256, AES-GCM, a key pair per login) in an `am broadcast` to its own receiver by component name, through adb in the tunnel; it tries the login itself and the PC asks for the outcome; skipped when the device says it has no call app | reported; the device is reachable |
+
+Rules the code keeps:
+
+- A trial that is not committed within 300 s, or whose connection breaks, ends with the apps back on the old
+  connection. A stop, crash or power cut before the rename leaves the old login (the candidate file is deleted at the
+  next start), after it the new one.
+- A trial never ends in a dead connection: when its time is up while the old connection is down and the new one
+  works, it goes on (checked again every minute) until the old one is back or the owner commits or aborts.
+- A PC that was cut off after all checks had passed (its note for the commit is written) finishes the change with
+  its next command for the device: it commits a trial that is still running, or learns which login the device has.
+- A change that nobody can finish ends at once: when the login channel closes before the PC has reached the device
+  through the new login (the PC was stopped, or its tunnel broke), the device goes back and takes the next change.
+  A PC that is stopped (SIGTERM, Ctrl-C) sends "abort" behind whatever request is still under way.
+- The rename is the commit. When the directory cannot be flushed after it, the change still counts as committed
+  (the file says "new", and so would the next start); the log says that a power cut may undo it.
+- The device's own connection takes the apps back from the trial's only when it was made with the committed
+  login: the old login's connection coming back in that moment changes nothing.
+- The live step cannot tell the app's report from somebody else publishing the very same payload on the same
+  topic in the same seconds: MQTT does not say who sent a message.
+- The password is never on shared storage, in a command line or in a log, on the device or the PC. The call
+  app's copy goes only to the package `org.minicall` (a broadcast by component name cannot be taken by another
+  app, unlike a socket name or a provider authority) and sealed, since a broadcast is a command line; there is no
+  local port on the PC that another program could use. Android 7 has no `content write`, so nothing can be fed
+  to an app over stdin there.
+- A proposal from `provision --app` that is damaged or cannot be a configuration is logged and dropped; the
+  service starts with the configuration it has.
+- A file that was replaced but whose directory could not be flushed counts as written everywhere (device key,
+  will, candidate, configuration, proposal).
+- The apps get the broker connection whether or not the login may subscribe to the tunnel requests; that
+  subscription is tried again until it works.
+- Only the connection the apps are on delivers to them, so no command arrives twice while two connections exist.
+- After the commit the device makes its own connection again with the new login (its fixed client id, its last
+  will); the trial's connection carries everything until that one is up.
+- The topic cannot be changed, nor the certificate file. The commit is accepted only from the owner key that began
+  the change, and only after its request arrived on the trial's connection.
+- `--test-only` runs everything up to the commit and then goes back.
+- Provisioning again keeps a login set this way (minitv's file still has the old one); `--reset-login` drops it.
+  With `--app` the device decides (the app gives its configuration to nobody): the PC writes a proposal
+  (`provision.json`), the service keeps its changed login when it takes it and answers in `provision.done`. A PC
+  that does not have the kept login is told so and writes no device file.
+- A wrong login is an error with its reason ("the broker refuses the login") in the log and on the PC, not an endless
+  silent retry; a subscription the broker refuses is an error, not a success.
+
+Not covered, and not coverable from here: a new login that is deleted, restricted or over its quota later; the old
+login deleted at the broker while a device is off; the update of minitunnel that brings this feature. The way back
+is adb over USB or the LAN, and `minitunnel provision NAME --serial ... --reset-login`.
+
 ## The remaining risk, said plainly
 
 - Whoever holds an owner key file (and its passphrase, if it has one) has root on every device that lists it. Keep

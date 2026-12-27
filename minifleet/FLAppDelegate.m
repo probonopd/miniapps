@@ -84,6 +84,8 @@
   [self addItem: _(@"Standby") action: @selector(standby:) key: @"" to: menu];
   [self addItem: _(@"Wake") action: @selector(wake:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];
+  [self addItem: _(@"Change MQTT Login...") action: @selector(showLoginChange:) key: @"" to: menu];
+  [menu addItem: [NSMenuItem separatorItem]];
   [self addItem: _(@"Reconnect") action: @selector(reconnect:) key: @"r" to: menu];
 
   menu = [self addMenu: _(@"View") to: mainMenu];
@@ -137,6 +139,18 @@
 - (void)settingsDidChange: (NSNotification *)notification
 {
   [_mainWindowController reconnect: nil];
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate: (NSApplication *)application
+{
+  /* Quitting would end the minitunnel program wherever it is, also while a device switches its login; its sheet
+     says when and how it can be stopped. */
+  if ([_mainWindowController isChangingLogin])
+    {
+      NSBeep();
+      return NSTerminateCancel;
+    }
+  return NSTerminateNow;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)application

@@ -11,7 +11,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** The text of minicall.conf. Free of Android classes, so that its test runs on the PC. */
 final class SettingsFile {
@@ -61,6 +64,72 @@ final class SettingsFile {
 		if (more.length() > 0 && old.length > 0 && old[old.length - 1] != '\n') out.write('\n');
 		out.write(more.toString().getBytes(StandardCharsets.UTF_8));
 		return out.toByteArray();
+	}
+
+	/** The broker login: what a login file must give, all of it, and nothing else but its id. */
+	private static final List<String> LOGIN_KEYS = Arrays.asList("mqtt-host", "mqtt-port", "mqtt-user",
+			"mqtt-password", "mqtt-tls");
+
+	/** The value of key in data, null when it is not there. */
+	static String value(byte[] data, String key) throws IOException {
+		for (String[] kv : lines(data)) {
+			if (kv[0].equals(key)) {
+				return kv[1];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The settings in old with the broker login of login in place of theirs. Every other line stays byte for byte,
+	 * comments too: without root nobody can read the settings back from a device to repair them. Refused: a login
+	 * that is not complete, and settings without a broker login. (A value that this format cannot hold, one with a
+	 * " #" in it, is cut when the login is read already; the sender refuses to send such a login, and the login is
+	 * tried before it is kept.)
+	 */
+	static byte[] login(byte[] old, byte[] login) throws IOException {
+		Map<String, String> next = new HashMap<>();
+		for (String[] kv : lines(login)) {
+			if (kv[0].equals("id")) {
+				continue;
+			}
+			if (!LOGIN_KEYS.contains(kv[0])) {
+				throw new IOException("only the broker login can be changed this way, not " + kv[0] + "=");
+			}
+			next.put(kv[0], kv[1]);
+		}
+		StringBuilder block = new StringBuilder();
+		for (String key : LOGIN_KEYS) {
+			if (!next.containsKey(key)) {
+				throw new IOException(key + "= is missing");
+			}
+			block.append(key).append('=').append(next.get(key)).append('\n');
+		}
+		String text = new String(old, StandardCharsets.UTF_8);
+		StringBuilder out = new StringBuilder();
+		boolean placed = false;
+		for (int start = 0; start < text.length(); ) {
+			int nl = text.indexOf('\n', start);
+			int end = nl < 0 ? text.length() : nl + 1;
+			String raw = text.substring(start, end);
+			start = end;
+			String l = raw.split("\\s+#", 2)[0].trim();
+			int eq = l.indexOf('=');
+			if (l.startsWith("#") || eq <= 0 || !LOGIN_KEYS.contains(l.substring(0, eq).trim())) {
+				out.append(raw);
+			} else if (!placed) {
+				// Where the old login was: what stands above it in the file keeps its meaning (a heading, a note).
+				if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') {
+					out.append('\n');
+				}
+				out.append(block);
+				placed = true;
+			}
+		}
+		if (!placed) {
+			throw new IOException("the settings have no broker login to replace");
+		}
+		return out.toString().getBytes(StandardCharsets.UTF_8);
 	}
 
 	// The part before the address or key; null for a setting that is there only once.

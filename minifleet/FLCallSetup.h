@@ -28,6 +28,8 @@
 - (id)initWithDirectory: (NSString *)directory signerPath: (NSString *)signerPath name: (NSString *)name topic: (NSString *)topic;
 - (NSString *)name;
 - (NSString *)topic;
+/** The minitunnel program this setup signs with: the one inside the application. */
+- (NSString *)signerPath;
 /** Where the call engine's sockets and files are; made on demand, for the user only. */
 - (NSString *)directoryWithProblem: (NSString **)problem;
 /** The public half of the key, made at the first call. */

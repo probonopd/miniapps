@@ -11,6 +11,7 @@
 @class FLNowPane;
 
 #import "FLCallWindowController.h"
+#import "FLLoginSheet.h"
 
 /**
  * The one window: the devices on the left, the selected device on the right. The connection to the broker
@@ -34,6 +35,9 @@
   FLMQTTClient *_client;
   FLCallWindowController *_callWindow;
   FLCallSetupSheet *_callSetup;
+  FLLoginSheet *_loginSheet;
+  NSDictionary *_loginNames;
+  NSDate *_loginNamesDate;
   NSString *_selectedTopic;
   NSString *_connectionProblem;
   NSString *_notice;
@@ -60,6 +64,10 @@
 - (void)startBabyphone: (id)sender;
 - (void)startCall: (id)sender;
 - (void)showCallSetup: (id)sender;
+/* A new MQTT login for the selected device, through the minitunnel program (FLLoginChange). */
+- (void)showLoginChange: (id)sender;
+/** YES while that program runs: ending the app now would end it at a point nobody chose. */
+- (BOOL)isChangingLogin;
 /* View menu: the sender's tag is the tab's index. */
 - (void)selectTab: (id)sender;
 
