@@ -327,3 +327,4 @@
 "This computer is in a call already." = "Dieser Computer ist bereits in einem Anruf.";
 "%@ has no call app (minicall) online." = "%@ hat keine Anruf-App (minicall) online.";
 "From here:" = "Von hier:";
+"The call engine did not get ready: it could not find this computer's network addresses in time." = "Das Anrufprogramm wurde nicht bereit: es konnte die Netzwerkadressen dieses Computers nicht rechtzeitig ermitteln.";

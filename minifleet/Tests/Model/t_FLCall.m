@@ -243,6 +243,15 @@ main(void)
 
   r = [[Recorder new] autorelease];
   call = NewCall(r, NO);
+  [call setAnswerTimeout: 0.05 connectTimeout: 0.05];
+  [call start];
+  [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+  PASS([call state] == FLCallStateEnded && [[call problem] rangeOfString: @"did not get ready"].location != NSNotFound,
+       "an engine that makes no offer ends the call instead of leaving it preparing");
+  PASS([r->published count] == 0 && [[r->commands lastObject] isEqual: @"webrtc_close"], "the device hears nothing, the engine is closed");
+
+  r = [[Recorder new] autorelease];
+  call = NewCall(r, NO);
   [call start];
   [call engineDidExitWithProblem: @"cannot start"];
   PASS([call state] == FLCallStateEnded, "an engine that is gone ends the call");

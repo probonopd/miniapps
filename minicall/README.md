@@ -194,6 +194,7 @@ minicall.apk (Java)
 | `re-printaddr-scope.patch` | Same denial when binding link-local IPv6: print the numeric scope. |
 | `re-ice-controlled-selection.patch` | ICE in the controlled role: use the pair the peer nominates, else the one of highest priority (not the first one validated), and pair peer-reflexive candidates (RFC 8445 7.3.1.4), which browsers that hide their host address behind mDNS depend on. |
 | `baresip-ice-no-peer-support.patch` | A peer without ICE: the streams were never reported connected, so no media started. |
+| `baresip-ice-stun-not-fatal.patch` | A STUN server that does not answer: the call's set-up stood still for 39.5 s and then failed. It is now waited for 3.5 s, and the call goes on with the addresses there are. |
 | `baresip-webrtc-video-decoder.patch` | WebRTC: the receiving video stream never got a decoder. |
 | `baresip-dtls-answer-passive.patch` | The answerer is DTLS passive: an active answerer starts DTLS while its answer is still on its way through MQTT, the offerer drops that hello and the call can hang. |
 | `baresip-webrtc-aec-conference.patch` | The webrtc_aec module with what conference clients use (AEC3, high-pass, noise suppression, AGC2 instead of AGC1), settings `webrtc_ns_level` and `webrtc_fixed_gain_db`, and mono processing of Opus' two channels. |

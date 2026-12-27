@@ -139,6 +139,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
 
 - (void)cancelTimeouts
 {
+  [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(noOffer) object: nil];
   [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(noAnswer) object: nil];
   [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(noConnection) object: nil];
 }
@@ -171,11 +172,19 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
     }
   [self setState: FLCallStatePreparing];
   [_engine sendCommand: @"webrtc_offer" parameters: nil];
+  /* The engine finds this computer's addresses first; one that never finishes must not leave the call standing. */
+  [self performSelector: @selector(noOffer) withObject: nil afterDelay: _answerTimeout];
 }
 
 - (void)hangUp
 {
   [self endWithProblem: nil tellDevice: YES];
+}
+
+- (void)noOffer
+{
+  [self endWithProblem: _(@"The call engine did not get ready: it could not find this computer's network addresses in time.")
+            tellDevice: NO];
 }
 
 - (void)noAnswer
@@ -253,6 +262,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
           [self endWithProblem: _(@"The call engine made no offer.") tellDevice: NO];
           return;
         }
+      [self cancelTimeouts];
       [self sendOffer: sdp];
     }
   else if ([type isEqualToString: @"ESTABLISHED"] && _state == FLCallStateConnecting)
