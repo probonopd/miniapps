@@ -43,7 +43,6 @@
   NSButton *_reloadPlaylist;
   NSTextField *_powerTitle;
   NSArray *_powerButtons;
-  NSTextField *_powerNote;
   NSBox *_powerLine;
   FLDevice *_askedDevice;
   NSInteger _pendingVolume;

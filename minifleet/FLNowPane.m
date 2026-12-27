@@ -215,9 +215,6 @@
       [button setTag: (NSInteger)i];
       [power addObject: button];
     }
-  _powerNote = [self addNote:
-    _(@"Carried out by the power agent (minitunnel NAME power-agent) on a computer. It sends no reply.")];
-  [[_powerNote cell] setWraps: YES];
   ASSIGN(_labels, labels);
   ASSIGN(_powerButtons, power);
 }
@@ -248,7 +245,7 @@
   CGFloat second = right - column;
   CGFloat first = second - FL_BUTTON_INTERSPACE - column;
   CGFloat fieldWidth = first - FL_BUTTON_INTERSPACE - x;
-  NSMutableArray *powerViews = [NSMutableArray arrayWithObjects: _powerLine, _powerTitle, _powerNote, nil];
+  NSMutableArray *powerViews = [NSMutableArray arrayWithObjects: _powerLine, _powerTitle, nil];
   NSUInteger row = 0, i;
   CGFloat px, lowest, shift;
 
@@ -347,11 +344,9 @@
       px += width + FL_BUTTON_INTERSPACE;
     }
   y += FL_ROW_PITCH;
-  /* Two lines: the note is a sentence, and longer in other languages. */
-  [_powerNote setFrame: NSMakeRect(x, y, right - x, 2 * FL_SMALL_LABEL_HEIGHT)];
 
   /* Power stands at the bottom, apart from what is used every day; in a short window it follows the rows. */
-  lowest = y + 2 * FL_SMALL_LABEL_HEIGHT;
+  lowest = y;
   shift = floor(NSHeight(bounds) - FL_CONTENT_BOTTOM_MARGIN - lowest);
   if (shift > 0)
     {

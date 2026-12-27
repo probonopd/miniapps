@@ -14,7 +14,6 @@
 "Call" = "Anrufen";
 "Call:" = "Anruf:";
 "Cancel" = "Abbrechen";
-"Carried out by the power agent (minitunnel NAME power-agent) on a computer. It sends no reply." = "Wird vom Power-Agent (minitunnel NAME power-agent) auf einem Computer ausgef\u00fchrt. Er antwortet nicht.";
 "Certificate Authority:" = "Zertifizierungsstelle:";
 "Channel:" = "Sender:";
 "Choose a channel." = "W\u00e4hlen Sie einen Sender.";

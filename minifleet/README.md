@@ -41,8 +41,8 @@ A tab appears only where the device has something for it.
 - One row per device: the call app at `<topic>/call` is part of its device (its state is in the header line); any other endpoint below a device, such as a phone at `<topic>/moto`, is a device of its own
 - A device whose retained status says offline but which reports live is shown as online, with a note: its last will overtook its `online` (see minitunnel's client id per start)
   (`url`, `shell`, `speech`, `jitsi`)
-- Power (standby, wake, deep standby, power off, restart) is carried out by `minitunnel NAME power-agent` running on a
-  computer (see [minitunnel](../minitunnel/)); it sends no reply
+- Power (standby, wake, deep standby, power off, restart): `cmd/<action>`, carried out by the TV itself where its apps
+  support the action; no computer is involved
 
 ## Requirements
 
@@ -107,7 +107,7 @@ Commands act on real devices, at once.
 
 - Devices without a status topic are not found
 - Topics of a single level are not received: the app subscribes to `+/+/#`, because the hosted broker refuses `#`
-- The power buttons are shown for every TV; whether a power agent listens for the device cannot be seen
+- The power buttons are shown for every TV, also for actions its apps do not carry out yet
 - Command replies cannot be matched to the command that caused them
 - Errors and results published while the window is closed are lost
 

@@ -365,8 +365,7 @@ public class MqttService extends Service {
 					.put("unit_of_measurement", "%"));
 			entity(uid, "binary_sensor", "picture", new JSONObject().put("name", "Picture").put("icon", "mdi:image")
 					.put("state_topic", state).put("value_template", "{{ 'ON' if value_json.picture else 'OFF' }}"));
-			// TV power control. An app cannot drive the display or power the set itself, so these buttons only name
-			// the commands; the minitunnel power-agent on the host carries them out over its adb-shell tunnel.
+			// TV power control. These buttons only name the commands; whatever carries them out runs on the TV itself.
 			// Shown only on a television (the Echo Show and the like keep the brightness-flag screen control).
 			// Standby is a plain display-off that stays on the network and can be woken again; deep standby is a
 			// true suspend that drops the network, so only the remote or CEC can wake it afterwards.

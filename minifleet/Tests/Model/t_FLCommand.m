@@ -122,7 +122,7 @@ main(void)
 
   {
     NSArray *want = [NSArray arrayWithObjects: @"standby", @"wake", @"deep-standby", @"power-off", @"reboot", nil];
-    PASS_EQUAL([FLCommand powerActions], want, "the power actions are those of the power agent");
+    PASS_EQUAL([FLCommand powerActions], want, "the power actions are the five the TV topics name");
     for (i = 0; i < [want count]; i++)
       {
         NSString *action = [want objectAtIndex: i];
