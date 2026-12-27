@@ -88,6 +88,8 @@ public final class CallService extends Service {
 	private boolean destroyed;
 	private boolean restartPending;
 	private Network network;
+	// The resolvers the running helper was configured with.
+	private List<InetAddress> helperDns;
 	private Signaling signaling;
 	// This device's key for babyphone requests (it signs them on a phone, checks them on a watched device).
 	private CallKey callKey;
@@ -221,6 +223,12 @@ public final class CallService extends Service {
 				main.post(() -> networkChanged(n));
 			}
 
+			// At boot the resolvers can arrive after the network itself.
+			@Override
+			public void onLinkPropertiesChanged(Network n, LinkProperties lp) {
+				main.post(() -> networkChanged(n));
+			}
+
 			@Override
 			public void onLost(Network n) {
 				// The status line says at once that there is no network.
@@ -231,13 +239,11 @@ public final class CallService extends Service {
 
 	private void networkChanged(Network n) {
 		notifyListener();
-		// The first report is the network the helper was just started on.
-		if (network == null || network.equals(n)) {
-			network = n;
-			return;
-		}
+		// The first report need not be the network the helper was started on: at boot it can start with none.
+		boolean moved = network != null && !network.equals(n);
 		network = n;
-		if (signaling != null) signaling.networkChanged();
+		if (!moved && dnsServers().equals(helperDns)) return;
+		if (moved && signaling != null) signaling.networkChanged();
 		Log.i(TAG, "network changed: the call engine starts again");
 		restartPending = true;
 		restartIfIdle();
@@ -1026,7 +1032,8 @@ public final class CallService extends Service {
 		StringBuilder b = new StringBuilder();
 		b.append("sip_listen 0.0.0.0:5060\n");
 		// Android has no resolv.conf for the helper's resolver.
-		for (InetAddress dns : dnsServers()) {
+		helperDns = dnsServers();
+		for (InetAddress dns : helperDns) {
 			String a = dns.getHostAddress();
 			b.append("dns_server ").append(dns instanceof Inet6Address ? "[" + a + "]" : a).append(":53\n");
 		}
