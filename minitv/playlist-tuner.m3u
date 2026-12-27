@@ -11,8 +11,6 @@ tuner:#1.1073.10303
 tuner:#61441.10023.10376
 #EXTINF:-1 zapp-id="ard_alpha" aliases="Alpha;BR Alpha" spoken="A Er De Alpha" fallback="https://mcdn.br.de/br/fs/ard_alpha/hls/de/master.m3u8",ARD Alpha
 tuner:#61441.10018.10377
-#EXTINF:-1 zapp-id="tagesschau24" aliases="Tagesschau;Tagesschau 24" spoken="A Er De Tagesschau" fallback="https://tagesschau.akamaized.net/hls/live/2020115/tagesschau/tagesschau_1/master.m3u8",ARD Tagesschau
-tuner:#61441.10018.10375
 #EXTINF:-1 zapp-id="zdf_neo" spoken="Zet De Eff Neo" fallback="http://zdf-hls-16.akamaized.net/hls/live/2016499/de/high/master.m3u8",ZDF neo
 tuner:#61441.10009.11130
 #EXTINF:-1 zapp-id="zdf_info" spoken="Zet De Eff Info" fallback="http://zdf-hls-17.akamaized.net/hls/live/2016500/de/high/master.m3u8",ZDF info

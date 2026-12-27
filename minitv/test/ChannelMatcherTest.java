@@ -5,7 +5,7 @@ import java.util.List;
 
 /** Run with test.sh. */
 public class ChannelMatcherTest {
-	static final List<String> NAMES = Arrays.asList("ARD", "ARD ONE", "ARD Alpha", "ARD Tagesschau", "ZDF", "ZDF neo", "ZDF info",
+	static final List<String> NAMES = Arrays.asList("ARD", "ARD ONE", "ARD Alpha", "ZDF", "ZDF neo", "ZDF info",
 			"MDR Sachsen", "MDR Thüringen", "MDR Sachsen-Anhalt", "PHOENIX", "WDR Lokalzeit Köln", "WDR (Deutschland)", "ARTE DE", "ARTE FR",
 			"3Sat", "kika", "DW", "ORF-1", "NDR Hamburg", "RBB Brandenburg", "RBB Berlin", "HR", "SWR BW");
 	// Alternative names, as the playlist generator writes them into the #EXTINF lines.
@@ -66,7 +66,6 @@ public class ChannelMatcherTest {
 		check("ard", "ARD");
 		check("a er de", "ARD");
 		check("ard alpha", "ARD Alpha");
-		check("tagesschau", "ARD Tagesschau");
 		check("mdr sachsen", "MDR Sachsen");
 		check("em de er sachsen anhalt", "MDR Sachsen-Anhalt");
 		check("mdr thüringen", "MDR Thüringen");

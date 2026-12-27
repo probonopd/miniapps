@@ -25,7 +25,6 @@ ALIASES = {
     "ARD": "Das Erste;Erstes;Das Erste Deutsches Fernsehen",
     "ARD ONE": "One",
     "ARD Alpha": "Alpha;BR Alpha",
-    "ARD Tagesschau": "Tagesschau;Tagesschau 24",
     "ZDF": "Zweites;Zweites Deutsches Fernsehen",
     "MDR Sachsen": "Sachsen;Mitteldeutscher Rundfunk Sachsen",
     "MDR Thüringen": "Thüringen;Mitteldeutscher Rundfunk Thüringen",
@@ -56,7 +55,7 @@ ALIASES = {
 # The id of a channel at the Zapp backend, which the optional programme guide of the TV app asks (zapp-id in the
 # #EXTINF line). Channels not listed (ORF, DW, WDR Lokalzeit, ARTE FR) have no guide.
 ZAPP_IDS = {
-    "ARD": "das_erste", "ARD ONE": "one", "ARD Alpha": "ard_alpha", "ARD Tagesschau": "tagesschau24",
+    "ARD": "das_erste", "ARD ONE": "one", "ARD Alpha": "ard_alpha",
     "ZDF": "zdf", "ZDF neo": "zdf_neo", "ZDF info": "zdf_info", "PHOENIX": "phoenix", "3Sat": "dreisat",
     "KiKA": "kika", "ARTE DE": "arte", "HR": "hr", "SR": "sr", "WDR (Deutschland)": "wdr",
     "MDR Sachsen": "mdr_sachsen", "MDR Thüringen": "mdr_thueringen", "MDR Sachsen-Anhalt": "mdr_sachsen_anhalt",
@@ -72,7 +71,6 @@ SPOKEN = {
     "ARD": "A Er De",
     "ARD ONE": "A Er De Wan",
     "ARD Alpha": "A Er De Alpha",
-    "ARD Tagesschau": "A Er De Tagesschau",
     "ZDF": "Zet De Eff",
     "ZDF neo": "Zet De Eff Neo",
     "ZDF info": "Zet De Eff Info",
