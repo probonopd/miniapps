@@ -1119,9 +1119,41 @@ public class MqttService extends Service {
 			return false;
 		}
 		view.setPackage(r.activityInfo.packageName);
-		startActivity(view);
+		// A sent video is just that video: SmartTube then closes its player at the end, which shows the TV again,
+		// instead of playing on with suggestions. Apps that do not know the extra ignore it.
+		view.putExtra("finish_on_ended", true);
+		// SmartTube only closes back to the app underneath if it was not already on screen when the link arrived,
+		// otherwise it ends on its own start page. So the TV comes forward first, and needs a moment to do so.
+		send(new Intent());
+		clock.removeCallbacks(foreignWatch);
+		clock.postDelayed(() -> startActivity(view), 1000);
+		foreignQuietChecks = 0;
+		clock.postDelayed(foreignWatch, FOREIGN_LOAD_MS);
 		return true;
 	}
+
+	// The other app must never keep the TV on a screen that plays nothing (its start page, a pause, an error),
+	// and it cannot be trusted or asked to leave. Without any special permission, silence is what tells that apart.
+	// The time to load is longer than the patience afterwards, which only has to outlast rebuffering.
+	private static final int FOREIGN_LOAD_MS = 20000, FOREIGN_CHECK_MS = 5000, FOREIGN_QUIET_CHECKS = 3;
+	private int foreignQuietChecks;
+	private final Runnable foreignWatch = new Runnable() {
+		@Override
+		public void run() {
+			if (MainActivity.running) {
+				return;
+			}
+			// With the screen off nobody is stuck, and coming forward could light it again: look again later.
+			boolean dark = !((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+			boolean playing = ((AudioManager) getSystemService(AUDIO_SERVICE)).isMusicActive();
+			foreignQuietChecks = dark || playing ? 0 : foreignQuietChecks + 1;
+			if (foreignQuietChecks >= FOREIGN_QUIET_CHECKS) {
+				send(new Intent());
+			}
+			// Also after sending: only the TV really being in front ends the watch.
+			clock.postDelayed(this, FOREIGN_CHECK_MS);
+		}
+	};
 
 	private void setVolume(int percent) {
 		AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -1238,6 +1270,7 @@ public class MqttService extends Service {
 	@Override
 	public void onDestroy() {
 		clock.removeCallbacks(scheduleTick);
+		clock.removeCallbacks(foreignWatch);
 		stopCleanly("app stopped");
 		instance = null;
 		try {
