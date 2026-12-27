@@ -290,6 +290,116 @@ async def seed():
     await r("homeassistant/sensor/tv_living/volume/config", json.dumps({"name": "Volume"}).encode(), True)
 
 
+class CallApp:
+    """minicall on a device, for calls from Fleet itself: tv/living/call answers with minicall's helper (set
+    FAKEFLEET_CALL_HELPER to it; ../../minicall/tests/fakeapp.py is its camera and microphone), a babyphone only
+    when signed with the key in FAKEFLEET_BABYPHONE_KEY (checked by the program in FAKEFLEET_MINITUNNEL, as the
+    app does). Every other call app says it is busy."""
+
+    def __init__(self):
+        self.helper = None
+        self.fake = None
+        self.id = None
+
+    async def refuse(self, topic, call_id, why):
+        await publish_to_clients("%s/answer/%s" % (topic, call_id), json.dumps({"error": why}).encode(), False)
+
+    async def offer(self, topic, text):
+        try:
+            o = json.loads(text)
+            call_id = o["id"]
+        except (ValueError, KeyError, TypeError):
+            return
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(call_id)):
+            return
+        if "signed" in o:
+            key, tunnel = os.environ.get("FAKEFLEET_BABYPHONE_KEY"), os.environ.get("FAKEFLEET_MINITUNNEL")
+            inner = None
+            if key and tunnel:
+                p = await asyncio.create_subprocess_exec(tunnel, "call-verify", "--to", topic, "--trusted", key,
+                                                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                         stderr=asyncio.subprocess.DEVNULL)
+                out, _ = await p.communicate(json.dumps(o["signed"]).encode())
+                if p.returncode == 0:
+                    inner = json.loads(json.loads(out)["payload"])
+            if inner is None or not inner.get("babyphone") or inner.get("id") != call_id:
+                await self.refuse(topic, call_id, "babyphone not allowed")
+                return
+            o = inner
+        elif o.get("babyphone"):
+            await self.refuse(topic, call_id, "not accepted")
+            return
+        helper = os.environ.get("FAKEFLEET_CALL_HELPER")
+        if topic != "tv/living/call" or self.helper is not None or not helper:
+            await self.refuse(topic, call_id, "busy")
+            return
+        work = os.environ.get("FAKEFLEET_CALL_DIR", "/tmp/fakefleet-call")
+        os.makedirs(work, exist_ok=True)
+        cam = os.path.join(work, "cam.h264")
+        if not os.path.exists(cam):
+            p = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=30",
+                "-t", "4", "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-g", "30", "-bsf:v",
+                "h264_metadata=aud=insert", "-f", "h264", cam)
+            await p.wait()
+        with open(os.path.join(work, "config"), "w") as f:
+            f.write("sip_listen 127.0.0.1:0\naudio_source sockaudio,fakefleet.mic\naudio_player sockaudio,fakefleet.spk\n"
+                    "ausrc_channels 1\nauplay_channels 1\nvideo_source sockvideo,fakefleet.cam\n"
+                    "video_display fakevideo,nil\nsockvideo_display fakefleet.disp\nvideo_size 640x480\nvideo_fps 30\n"
+                    "video_bitrate 1000000\nwebrtc_stun stun:stun.l.google.com:19302\n")
+            for m in "opus auconv auresamp sockaudio sockvideo fakevideo ice stun dtls_srtp account contact menu ctrl_stdio".split():
+                f.write("module %s.so\n" % m)
+        for name in ("accounts", "contacts"):
+            open(os.path.join(work, name), "w").close()
+        self.fake = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", os.path.join(HERE, "..", "..", "minicall", "tests", "fakeapp.py"), "fakefleet", cam,
+            os.path.join(work, "out"), "440", env=dict(os.environ, FAKEAPP_SECONDS="3600"))
+        await asyncio.sleep(0.5)
+        self.helper = await asyncio.create_subprocess_exec(
+            helper, "-f", work, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=open(os.path.join(work, "stderr"), "w"), limit=1 << 20)
+        self.id = call_id
+        self.helper.stdin.write((json.dumps({"command": "webrtc_answer", "params": {"type": "offer", "sdp": o["sdp"]}})
+                                 + "\n").encode())
+        asyncio.ensure_future(self.events(topic, call_id, self.helper))
+
+    async def events(self, topic, call_id, helper):
+        while True:
+            line = await helper.stdout.readline()
+            if not line:
+                return
+            if not line.startswith(b"{") or b'"webrtc"' not in line:
+                continue
+            e = json.loads(line)
+            if e.get("type") == "ANSWER":
+                await publish_to_clients("%s/answer/%s" % (topic, call_id), json.dumps(
+                    {"type": "answer", "sdp": e["sdp"], "screen": "960x480"}).encode(), False)
+            elif e.get("type") == "CLOSED" and self.id == call_id:
+                await publish_to_clients("%s/bye/%s" % (topic, call_id), b"{}", False)
+                await self.end()
+
+    async def end(self):
+        helper, fake = self.helper, self.fake
+        self.helper = self.fake = self.id = None
+        if helper is not None:
+            helper.stdin.close()
+            try:
+                await asyncio.wait_for(helper.wait(), 5)
+            except asyncio.TimeoutError:
+                helper.kill()
+        if fake is not None:
+            fake.kill()
+
+    async def message(self, topic, text):
+        if topic.endswith("/call/offer"):
+            await self.offer(topic[:-len("/offer")], text)
+        elif self.id is not None and topic.endswith("/call/bye/" + self.id):
+            await self.end()
+
+
+CALLS = CallApp()
+
+
 async def from_client(topic, payload, retain):
     """Stands in for the broker's deliver(): logs what a client published, passes it on, lets the devices react."""
     text = payload.decode("utf-8", "replace")
@@ -297,6 +407,7 @@ async def from_client(topic, payload, retain):
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps({"topic": topic, "payload": text, "retain": bool(retain)}) + "\n")
     await publish_to_clients(topic, payload, retain)
+    await CALLS.message(topic, text)
     for tv in TVS.values():
         if topic.startswith(tv.topic + "/set/") or topic.startswith(tv.topic + "/cmd/"):
             await tv.command(topic[len(tv.topic) + 1:], text.strip())

@@ -29,6 +29,11 @@ Fleet_OBJC_FILES = \
 	FLSheet.m \
 	FLScheduleEntryPanel.m \
 	FLCommand.m \
+	FLCall.m \
+	FLCallSetup.m \
+	FLCallHelper.m \
+	FLCallMedia.m \
+	FLCallWindowController.m \
 	FLSavedMessages.m \
 	FLMQTTClient.m \
 	FLPane.m \
@@ -55,7 +60,33 @@ ifeq ($(MOSQUITTO_LIBS),)
  $(error libmosquitto was not found (pkg-config libmosquitto); see README.md for the package to install)
 endif
 
+# Calls from this computer (FLCall*): sound through SDL2, picture through FFmpeg's libraries, on every system alike.
+CALL_PACKAGES := sdl2 libavcodec libavdevice libavformat libavutil libswscale
+CALL_CFLAGS := $(shell pkg-config --cflags $(CALL_PACKAGES))
+CALL_LIBS := $(shell pkg-config --libs $(CALL_PACKAGES))
+ifeq ($(CALL_LIBS),)
+ $(error SDL2 or FFmpeg's libraries were not found (pkg-config $(CALL_PACKAGES)); see README.md for the packages to install)
+endif
+
 ADDITIONAL_OBJCFLAGS += -Wall $(MOSQUITTO_CFLAGS)
-ADDITIONAL_GUI_LIBS += $(MOSQUITTO_LIBS) -lpthread
+FLCallMedia.m_FILE_FLAGS += $(CALL_CFLAGS)
+ADDITIONAL_GUI_LIBS += $(MOSQUITTO_LIBS) $(CALL_LIBS) -lpthread
+
+# The two programs a call needs, taken into the application: minicall's call engine (built by
+# ../minicall/helper/build.sh host, a static Linux program) and minitunnel, which signs babyphone requests.
+CALL_ENGINE ?= ../minicall/helper/out/host/baresip
+CALL_SIGNER ?= ../minitunnel/build/minitunnel
 
 include $(GNUSTEP_MAKEFILES)/application.make
+
+$(CALL_SIGNER):
+	$(MAKE) -C ../minitunnel build/minitunnel
+
+after-Fleet-all:: $(CALL_SIGNER)
+	$(ECHO_NOTHING)cp -f $(CALL_SIGNER) $(APP_NAME).app/Resources/minitunnel$(END_ECHO)
+	$(ECHO_NOTHING)if [ -x $(CALL_ENGINE) ]; then \
+	  cp -f $(CALL_ENGINE) $(APP_NAME).app/Resources/minicall-helper; \
+	else \
+	  echo "No call engine at $(CALL_ENGINE): this Fleet will not call or watch devices (see README.md)."; \
+	  rm -f $(APP_NAME).app/Resources/minicall-helper; \
+	fi$(END_ECHO)

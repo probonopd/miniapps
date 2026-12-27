@@ -53,6 +53,9 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   [[NSNotificationCenter defaultCenter] removeObserver: self];
   [NSObject cancelPreviousPerformRequestsWithTarget: self];
   [_clock invalidate];
+  [_callWindow close];
+  RELEASE(_callWindow);
+  RELEASE(_callSetup);
   [_client setDelegate: nil];
   [_client stop];
   RELEASE(_client);
@@ -101,21 +104,21 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   NSMutableArray *panes = [NSMutableArray array];
   NSUInteger i;
 
-  _window = [[NSWindow alloc] initWithContentRect: NSMakeRect(120, 120, 1000, 630)
+  _window = [[NSWindow alloc] initWithContentRect: NSMakeRect(120, 120, 1000, 660)
                                         styleMask: (NSTitledWindowMask | NSClosableWindowMask
                                                     | NSMiniaturizableWindowMask | NSResizableWindowMask)
                                           backing: NSBackingStoreBuffered
                                             defer: NO];
   [_window setTitle: _(@"Fleet")];
   [_window setReleasedWhenClosed: NO];
-  [_window setContentMinSize: NSMakeSize(940, 600)];
+  [_window setContentMinSize: NSMakeSize(940, 630)];
   [_window setDelegate: (id)self];
   [_window setFrameAutosaveName: @"FleetMainWindow"];
   /* A frame saved by an earlier version can be smaller than what the panes need now, and is restored as it is. */
-  if (NSHeight([[_window contentView] frame]) < 600 || NSWidth([[_window contentView] frame]) < 940)
+  if (NSHeight([[_window contentView] frame]) < 630 || NSWidth([[_window contentView] frame]) < 940)
     {
       [_window setContentSize: NSMakeSize(MAX(NSWidth([[_window contentView] frame]), 940),
-                                          MAX(NSHeight([[_window contentView] frame]), 600))];
+                                          MAX(NSHeight([[_window contentView] frame]), 630))];
     }
 
   root = AUTORELEASE([[FLRootView alloc] initWithFrame: [[_window contentView] frame]]);
@@ -286,6 +289,8 @@ static const NSTimeInterval FLClockSeconds = 20.0;
 
 - (void)client: (FLMQTTClient *)client didReceiveMessage: (FLMessage *)message
 {
+  /* The answer to a call from here and its end come below the device's call topic; the fleet shows them too. */
+  [_callWindow handleMessage: message];
   [_fleet handleMessage: message];
 }
 
@@ -544,6 +549,82 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   return YES;
 }
 
+#pragma mark - Calls from this computer
+
+- (BOOL)publish: (FLCommand *)command problem: (NSString **)problem
+{
+  if (_client == nil)
+    {
+      return NO;
+    }
+  return [_client publish: command problem: problem];
+}
+
+- (void)callWindowDidClose: (NSNotification *)notification
+{
+  if ([notification object] == _callWindow)
+    {
+      [[NSNotificationCenter defaultCenter] removeObserver: self name: FLCallWindowDidCloseNotification object: _callWindow];
+      /* The window is still closing: let go of it when that is over. */
+      AUTORELEASE(_callWindow);
+      _callWindow = nil;
+    }
+}
+
+- (void)startCallToDevice: (FLDevice *)device babyphone: (BOOL)babyphone
+{
+  NSString *callTopic = [device reachableCallTopic];
+  NSString *problem = nil;
+
+  if (_callWindow != nil)
+    {
+      [_callWindow showWindow];
+      if ([_callWindow isActive])
+        {
+          [self showProblem: _(@"This computer is in a call already.")];
+          return;
+        }
+      [_callWindow close];
+    }
+  if (device == nil || callTopic == nil || ![self isConnected])
+    {
+      [self showProblem: device == nil || [self isConnected]
+        ? [NSString stringWithFormat: _(@"%@ has no call app (minicall) online."), device != nil ? [device displayName] : (NSString *)@"-"]
+        : _(@"Not connected to the broker.")];
+      return;
+    }
+  _callWindow = [[FLCallWindowController alloc] initWithCallTopic: callTopic
+                                                         peerName: [device displayName]
+                                                        babyphone: babyphone
+                                                        publisher: self];
+  [[NSNotificationCenter defaultCenter] addObserver: self
+                                           selector: @selector(callWindowDidClose:)
+                                               name: FLCallWindowDidCloseNotification
+                                             object: _callWindow];
+  if (![_callWindow startWithProblem: &problem])
+    {
+      [_callWindow close];
+      [self showProblem: problem];
+    }
+}
+
+- (void)startBabyphone: (id)sender
+{
+  [self startCallToDevice: [self selectedDevice] babyphone: YES];
+}
+
+- (void)startCall: (id)sender
+{
+  [self startCallToDevice: [self selectedDevice] babyphone: NO];
+}
+
+- (void)showCallSetup: (id)sender
+{
+  /* Built anew each time: the lines show the name and key of the moment. */
+  ASSIGN(_callSetup, AUTORELEASE([FLCallSetupSheet new]));
+  [_callSetup beginOnWindow: _window];
+}
+
 #pragma mark - Menus
 
 - (FLDevice *)selectedTelevision
@@ -617,6 +698,14 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   if (sel_isEqual(action, @selector(reconnect:)))
     {
       return [_window isVisible];
+    }
+  if (sel_isEqual(action, @selector(showCallSetup:)))
+    {
+      return [_window isVisible];
+    }
+  if (sel_isEqual(action, @selector(startBabyphone:)) || sel_isEqual(action, @selector(startCall:)))
+    {
+      return [self isConnected] && [[self selectedDevice] reachableCallTopic] != nil && ![_callWindow isActive];
     }
   if (sel_isEqual(action, @selector(standby:)) || sel_isEqual(action, @selector(wake:)))
     {

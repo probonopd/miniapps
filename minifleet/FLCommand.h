@@ -57,6 +57,9 @@
 /** action is one of +powerActions. */
 + (FLCommand *)power: (NSString *)action device: (FLDevice *)device problem: (NSString **)problem;
 + (NSArray *)powerActions;
+/* A call from this computer to a device's call app (see FLCall); callTopic is where that app listens. */
++ (FLCommand *)callOffer: (NSDictionary *)offer toCallTopic: (NSString *)callTopic;
++ (FLCommand *)endCallWithID: (NSString *)identifier callTopic: (NSString *)callTopic;
 /** Any topic below the device, for devices whose commands this app does not know. */
 + (FLCommand *)publishText: (NSString *)text
                   toSuffix: (NSString *)suffix

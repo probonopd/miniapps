@@ -39,6 +39,8 @@
   NSTextField *_room;
   NSButton *_join;
   NSButton *_leave;
+  NSButton *_babyphone;
+  NSButton *_callHere;
   NSButton *_home;
   NSButton *_reloadPlaylist;
   NSTextField *_powerTitle;

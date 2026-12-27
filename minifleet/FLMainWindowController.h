@@ -10,11 +10,13 @@
 
 @class FLNowPane;
 
+#import "FLCallWindowController.h"
+
 /**
  * The one window: the devices on the left, the selected device on the right. The connection to the broker
  * belongs to this window and exists only while it is open.
  */
-@interface FLMainWindowController : NSObject <FLPaneHost, FLMQTTClientDelegate>
+@interface FLMainWindowController : NSObject <FLCallPublisher, FLPaneHost, FLMQTTClientDelegate>
 {
   NSWindow *_window;
   NSTableView *_deviceTable;
@@ -30,6 +32,8 @@
   FLNowPane *_nowPane;
   FLFleet *_fleet;
   FLMQTTClient *_client;
+  FLCallWindowController *_callWindow;
+  FLCallSetupSheet *_callSetup;
   NSString *_selectedTopic;
   NSString *_connectionProblem;
   NSString *_notice;
@@ -52,6 +56,10 @@
 - (void)screenOff: (id)sender;
 - (void)standby: (id)sender;
 - (void)wake: (id)sender;
+/* A call from this computer to the selected device (FLCall). */
+- (void)startBabyphone: (id)sender;
+- (void)startCall: (id)sender;
+- (void)showCallSetup: (id)sender;
 /* View menu: the sender's tag is the tab's index. */
 - (void)selectTab: (id)sender;
 

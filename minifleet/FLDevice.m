@@ -214,6 +214,19 @@ FLOneLine(NSString *text, NSUInteger limit)
   return [online boolValue] ? FLAvailabilityOnline : FLAvailabilityOffline;
 }
 
+- (NSString *)reachableCallTopic
+{
+  if ([self callAvailability] == FLAvailabilityOnline)
+    {
+      return [_topic stringByAppendingString: @"/call"];
+    }
+  if ([self kind] == FLDeviceKindCall && [[[self status] objectForKey: @"online"] boolValue])
+    {
+      return _topic;
+    }
+  return nil;
+}
+
 - (FLAvailability)availabilityAtDate: (NSDate *)now
 {
   NSDictionary *status = [self status];

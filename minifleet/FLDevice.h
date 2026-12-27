@@ -63,6 +63,9 @@ extern const NSTimeInterval FLDeviceStaleInterval;
 - (BOOL)statusIsStale;
 /** Whether the device's call app (at <topic>/call) is ready; unknown when it has none. */
 - (FLAvailability)callAvailability;
+/** Where the device's call app takes calls from this computer: the device itself (a phone), <topic>/call
+    (a device that also runs another app), nil when it has none or it is not online. */
+- (NSString *)reachableCallTopic;
 /** One line below the name in the device list. */
 - (NSString *)summaryAtDate: (NSDate *)now;
 

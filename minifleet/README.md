@@ -44,12 +44,32 @@ A tab appears only where the device has something for it.
 - Power (standby, wake, deep standby, power off, restart): `cmd/<action>`, carried out by the TV itself where its apps
   support the action; no computer is involved
 
+## Calls and babyphone from this computer
+
+"From here:" in the Now tab and the Device menu call a device's call app ([minicall](../minicall/)) as another
+minicall device would: **Call** is a video call with this computer's camera and microphone, **Babyphone** shows the
+device's camera and plays its microphone while nothing of this computer is sent and nothing changes on the
+device's screen. One call at a time, in a window of its own; devices cannot call this computer.
+
+- A device takes both only from contacts it knows. Device > Set Up Calls... shows the two lines for its
+  `minicall.conf` (or `/sdcard/minicall-add.conf`): `contact=NAME=mqtt:TOPIC` and `babyphone-key=NAME KEY`. Name and
+  topic come from the host name (defaults `FLCallName`, `FLCallTopic` change them); the key is made at the first use
+  and kept in `~/Library/ApplicationSupport/Fleet/call/babyphone.key`, for the user only.
+- Fleet runs minicall's own call engine (`../minicall/helper`, built with `helper/build.sh host`) as a child process
+  and signs babyphone requests with `minitunnel`; both are copied into the application when it is built. Sound goes
+  through SDL2, the picture through FFmpeg's libraries (H.264, libx264 for the camera), the camera is
+  `/dev/video0` (default `FLCallCamera`).
+- The call engine is a static Linux program for x86-64. On other systems Fleet builds and runs without it and says
+  so when a call is started.
+- The engine's log of the last call is `~/Library/ApplicationSupport/Fleet/call/helper.log`.
+
 ## Requirements
 
-GNUstep (make, base, gui), pkg-config and libmosquitto 2.0 or newer.
+GNUstep (make, base, gui), pkg-config, libmosquitto 2.0 or newer, SDL2 and FFmpeg's libraries (libavcodec with
+libx264, libavdevice, libavformat, libavutil, libswscale), and Go for minitunnel.
 
-- Debian and derivatives: `apt install libmosquitto-dev pkg-config`
-- FreeBSD: `pkg install mosquitto pkgconf`
+- Debian and derivatives: `apt install libmosquitto-dev pkg-config libsdl2-dev libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev libswscale-dev golang`
+- FreeBSD: `pkg install mosquitto pkgconf sdl2 ffmpeg go`
 
 ## Build, test, install
 

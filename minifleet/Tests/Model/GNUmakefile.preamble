@@ -3,7 +3,7 @@ ADDITIONAL_INCLUDE_DIRS += -I../..
 ADDITIONAL_OBJCFLAGS += -Wall -Wno-deprecated
 
 # Every tool gets the whole model: the classes are small and depend on each other.
-MODEL_SOURCES = ../../FLBrokerSettings.m ../../FLMessage.m ../../FLDevice.m ../../FLFleet.m ../../FLCommand.m ../../FLSavedMessages.m ../../FLMessageOptions.m ../../FLSchedule.m
+MODEL_SOURCES = ../../FLBrokerSettings.m ../../FLMessage.m ../../FLDevice.m ../../FLFleet.m ../../FLCommand.m ../../FLSavedMessages.m ../../FLMessageOptions.m ../../FLSchedule.m ../../FLCall.m
 $(foreach t,$(TEST_TOOL_NAME),$(eval $(t)_OBJC_FILES += $(MODEL_SOURCES)))
 
 # Only the client test talks MQTT.

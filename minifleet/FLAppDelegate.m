@@ -76,6 +76,11 @@
   [self addItem: _(@"Screen On") action: @selector(screenOn:) key: @"" to: menu];
   [self addItem: _(@"Screen Off") action: @selector(screenOff:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];
+  /* Capital: with Shift, as the plain letter is bold in text fields. */
+  [self addItem: _(@"Babyphone") action: @selector(startBabyphone:) key: @"B" to: menu];
+  [self addItem: _(@"Call from This Computer") action: @selector(startCall:) key: @"" to: menu];
+  [self addItem: _(@"Set Up Calls...") action: @selector(showCallSetup:) key: @"" to: menu];
+  [menu addItem: [NSMenuItem separatorItem]];
   [self addItem: _(@"Standby") action: @selector(standby:) key: @"" to: menu];
   [self addItem: _(@"Wake") action: @selector(wake:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];

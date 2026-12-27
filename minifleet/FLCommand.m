@@ -291,6 +291,34 @@ FLLooksLikeAddress(NSString *text)
   return [[self commandForDevice: device suffix: @"cmd/call" text: text] described: [NSString stringWithFormat: _(@"Call %@"), text]];
 }
 
++ (FLCommand *)commandWithTopic: (NSString *)topic JSONObject: (NSDictionary *)object
+{
+  FLCommand *command;
+  NSData *payload = object != nil ? [NSJSONSerialization dataWithJSONObject: object options: 0 error: NULL] : (NSData *)nil;
+
+  if (topic == nil || payload == nil)
+    {
+      return nil;
+    }
+  command = AUTORELEASE([FLCommand new]);
+  command->_topic = [topic copy];
+  command->_payload = [payload copy];
+  return command;
+}
+
++ (FLCommand *)callOffer: (NSDictionary *)offer toCallTopic: (NSString *)callTopic
+{
+  return [[self commandWithTopic: [callTopic stringByAppendingString: @"/offer"] JSONObject: offer]
+           described: _(@"Call from this computer")];
+}
+
++ (FLCommand *)endCallWithID: (NSString *)identifier callTopic: (NSString *)callTopic
+{
+  return [[self commandWithTopic: [NSString stringWithFormat: @"%@/bye/%@", callTopic, identifier]
+                      JSONObject: [NSDictionary dictionary]]
+           described: _(@"End the call from this computer")];
+}
+
 + (FLCommand *)hangUpOnDevice: (FLDevice *)device
 {
   return [[self commandForDevice: device suffix: @"cmd/call" text: @"hangup"] described: _(@"Hang up")];

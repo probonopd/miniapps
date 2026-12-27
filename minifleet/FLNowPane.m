@@ -199,6 +199,11 @@
   _join = [self addButton: _(@"Join") action: @selector(joinVideoCall:)];
   _leave = [self addButton: _(@"Leave") action: @selector(leaveVideoCall:)];
 
+  /* Calls from this computer to the device's call app, where the rows above make the device call. */
+  [labels addObject: [self addLabel: _(@"From here:")]];
+  _babyphone = [self addButton: _(@"Babyphone") action: @selector(startBabyphone:)];
+  _callHere = [self addButton: _(@"Call") action: @selector(startCallFromHere:)];
+
   _home = [self addButton: _(@"Go to TV") action: @selector(goHome:)];
   _reloadPlaylist = [self addButton: _(@"Reload Playlist") action: @selector(reloadPlaylist:)];
 
@@ -223,7 +228,7 @@
 - (CGFloat)buttonColumnWidth
 {
   NSArray *buttons = [NSArray arrayWithObjects: _turnOff, _turnOn, _screenOff, _screenOn, _messageSend, _messageClear, _saved,
-                              _play, _call, _hangUp, _join, _leave, nil];
+                              _play, _call, _hangUp, _join, _leave, _babyphone, _callHere, nil];
   CGFloat width = 0;
   NSUInteger i;
 
@@ -323,6 +328,11 @@
   FIELD(_room);
   FIRST(_join);
   SECOND(_leave);
+  y += FL_ROW_PITCH;
+
+  LABEL();
+  FIRST(_babyphone);
+  SECOND(_callHere);
   y += FL_ROW_PITCH + FL_SPACE_8;
 
   [_powerLine setFrame: NSMakeRect(left, y, right - left, 1)];
@@ -443,6 +453,8 @@
   [_room setEnabled: live && [_device supportsVideoCall]];
   [_join setEnabled: live && [_device supportsVideoCall]];
   [_leave setEnabled: live && [_device supportsVideoCall]];
+  [_babyphone setEnabled: [_host isConnected] && [_device reachableCallTopic] != nil];
+  [_callHere setEnabled: [_host isConnected] && [_device reachableCallTopic] != nil];
   [_home setEnabled: live];
   [_reloadPlaylist setEnabled: live];
   /* Power is the agent's business, not the TV app's: Wake must work exactly when the TV says nothing. */
@@ -584,6 +596,16 @@
 - (void)leaveVideoCall: (id)sender
 {
   [self send: [FLCommand endVideoCallOnDevice: _device] problem: nil];
+}
+
+- (void)startBabyphone: (id)sender
+{
+  [_host startCallToDevice: _device babyphone: YES];
+}
+
+- (void)startCallFromHere: (id)sender
+{
+  [_host startCallToDevice: _device babyphone: NO];
 }
 
 - (void)goHome: (id)sender

@@ -13,6 +13,8 @@
 /** Sends the command (nil: shows the problem instead) and notes it in the device's activity. */
 - (BOOL)sendCommand: (FLCommand *)command toDevice: (FLDevice *)device problem: (NSString *)problem;
 - (void)showProblem: (NSString *)problem;
+/** A call or babyphone from this computer to the device, in a window of its own. */
+- (void)startCallToDevice: (FLDevice *)device babyphone: (BOOL)babyphone;
 - (BOOL)isConnected;
 - (NSWindow *)window;
 @end
