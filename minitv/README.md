@@ -333,6 +333,61 @@ input `HW1`; the same way as `china-android-tv-deshittify/hdmi-input`). No signa
 screen. There is no input chooser. The vendor's source selector and live TV (`com.softwinner.awsource`,
 `awlivetv`) are disabled, because the remote's input key would open them and leave the app.
 
+## Broadcast tuner channels
+
+A playlist line `tuner:<name>` is a channel served by the device's own broadcast tuner (DVB-T/C/S, ATSC: whatever
+the box has) through the system's TV input framework, shown inside the app in the same `TvView` as the HDMI channel.
+For example:
+
+```
+#EXTINF:-1,Das Erste HD
+tuner:Das Erste HD
+```
+
+The name after `tuner:` is matched, case insensitive, against the display name of the channels that have been scanned
+into Android's TvProvider (in the Android TV settings; an app cannot scan). The matched channel is tuned by its input;
+no picture means the tuner input service draws its own "no signal" screen, exactly as for HDMI. When no scanned
+channel has that name the channel fails hard: a red screen with a message says the channel was not found, and nothing
+is played in its place (no guessing, no fallback). This needs the `READ_TV_LISTINGS` permission, which the app
+requests the first time it starts on a device that has the TV input framework.
+
+The `#EXTINF` line is optional but recommended: without it the channel is listed and spoken as the raw address
+(`tuner:Das Erste HD`); with it the name, aliases, `spoken="..."` and `hidden="yes"` work as for any other channel.
+
+### Internet fallback
+
+A tuner channel can name an internet stream to use when the tuner cannot deliver it, with a `fallback="..."`
+attribute on its `#EXTINF` line:
+
+```
+#EXTINF:-1 fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",Das Erste HD
+tuner:Das Erste HD
+```
+
+The tuner is always tried first. It falls back to the internet stream when the channel is not scanned, or when no
+picture arrives within a few seconds (no signal, weak signal, or the tuner is busy). Once it has fallen back it stays
+on the internet stream until you change channel; zapping back to the channel tries the tuner again. A tuner channel
+*without* a `fallback="..."` attribute still fails hard with the red "not found / no signal" screen - no silent
+fallback.
+
+### Pinning a channel by its DVB triplet
+
+Channel names can drift over time, and the channel number and row id change on every rescan. For a stable reference a
+tuner channel can instead be named by its DVB service triplet - original network id, transport stream id and service
+id, which the broadcaster assigns and which survives a rescan:
+
+```
+#EXTINF:-1 fallback="https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8",Das Erste
+tuner:#1.1051.10301
+```
+
+The form is `tuner:#<onid>.<tsid>.<sid>`. It is matched the same way as a name, across all tuner inputs, and works with
+`fallback="..."` just the same.
+
+To find the triplets of the scanned channels, put an empty file named `dump-tuner-channels` next to the playlist
+(`/sdcard/dump-tuner-channels`) and start the TV: minitv writes `/sdcard/tuner-channels.txt`, one line per channel as
+`tuner:#onid.tsid.sid`, a tab, the channel number, a tab and the name. Delete the flag file to stop it.
+
 ## Radio
 
 The last channel is `Radio` (address `radio:`; say "Radio"). It is added at the end of every playlist; a playlist
@@ -444,7 +499,12 @@ Topics below `<topic>`:
 | Topic | Direction | Payload |
 |---|---|---|
 | `status` | published, retained | `{"state":"online","since":...,"previous_stop":"..."}`; or `{"state":"offline","reason":"...","time":"..."}` (the time, UTC ISO 8601, is only in the message of a clean stop; the last will of a lost connection has none: the `time` of the retained `telemetry`, published every minute, then says when the TV was last seen) |
-| `state` | published, retained | `{"channel","picture","screen","message","message_mode","stream_error","call","room","speaking","tv","volume","uptime_s","last_key_s_ago"}`; `message` is true while the text of a message is on the screen, `message_mode` the mode of the active message while any part of it runs (else empty); `speaking` is true while a voice series plays, including its pauses; `call` is true while a video call is open, `room` its room (empty otherwise); `tv` is true while the TV is in front (false: another app or the home screen, messages then come on a black screen of their own); `screen` is `ok`, `hdmi`, `no-picture-yet`, `red-no-picture` or `yellow-no-internet`; every change and every 60 s |
+| `state` | published, retained | `{"channel","picture","screen","message","message_mode","stream_error","station","station_id","call","room","speaking","tv","volume","uptime_s","last_key_s_ago"}`; `station` and `station_id` are the radio station that plays (empty when none does or the channel is not the radio); `message` is true while the text of a message is on the screen, `message_mode` the mode of the active message while any part of it runs (else empty); `speaking` is true while a voice series plays, including its pauses; `call` is true while a video call is open, `room` its room (empty otherwise); `tv` is true while the TV is in front (false: another app or the home screen, messages then come on a black screen of their own); `screen` is `ok`, `hdmi`, `no-picture-yet`, `red-no-picture` or `yellow-no-internet`; every change and every 60 s |
+| `radio/stations` | published, retained | the radio stations with a heart, in their order: `[{"id","name"}]`; published at every connect and whenever a heart is given or taken |
+| `cmd/radio` | command | empty: to the radio channel (`cmd/home` goes back to the TV). One of `radio/stations`, by its `id` or its name in any case: the radio plays that station; anything else is refused on `result` |
+| `cmd/radio-next`, `cmd/radio-prev` | command | anything: the next or previous station with a heart |
+| `cmd/off` | command | anything: what the red power button on the screen does - apps a voice command opened are closed, the program stops and the display darkens (`state.power` becomes `standby`); nothing happens when the TV is not running |
+| `cmd/on` | command | anything: the TV comes to the front and on again, with the last channel |
 | `set/channel` | command | channel name (any case) or its number in the list (0 is HDMI) |
 | `set/volume` | command | 0 to 100 (system music volume) |
 | `cmd/play` | command | any address (`https://...m3u8`, ...); plays until the next channel change; `url=off` disables |

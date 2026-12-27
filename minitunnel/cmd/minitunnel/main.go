@@ -47,6 +47,7 @@ On the PC:
                                              the same for a device without root that runs the minitunnel app
   minitunnel list                            the pinned devices
   minitunnel NAME shell [command...]         root shell on the device
+  minitunnel NAME run COMMAND...             run a command on the device without adb (works when adbd is down)
   minitunnel NAME install APK...             install or update apps (adb install -r)
   minitunnel NAME push LOCAL REMOTE          copy to the device
   minitunnel NAME pull REMOTE LOCAL          copy from the device
@@ -58,6 +59,10 @@ On the device (started by init, or as root by a Magisk module with --uid and --g
   minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
 On a device without root (started by the minitunnel app):
   minitunnel serve --dir DIR --app
+
+On an Android TV, to work its power and volume without adb (the Android TV Remote v2 service it runs):
+  minitunnel atv pair HOST CERTFILE         pair with the TV (reads the on-screen code from stdin, writes CERTFILE)
+  minitunnel atv key HOST CERTFILE CODE...   send one or more key codes (e.g. 223 sleep, 224 wakeup, 24/25 volume)
 `
 
 func main() {
@@ -86,6 +91,10 @@ func main() {
 	case "sha256":
 		// For the device's update script: Android 7 has no sha256sum, and the new binary must not vouch for itself.
 		err = sha256File(os.Args[2:])
+	case "atv":
+		err = atvCmd(os.Args[2:])
+	case "localadb":
+		err = localAdbCmd(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -405,15 +414,7 @@ type tunnel struct {
 }
 
 func connect(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay bool) (*tunnel, error) {
-	fmt.Fprintf(os.Stderr, "minitunnel: connecting to %s ...\n", d.Name)
-	t, err := client.Open(ctx, k, d, relay)
-	// The device notices the end of the previous tunnel about a second after the PC has closed it, so a command
-	// right after another one finds it still busy. A few tries cost a few KB of broker traffic; a tunnel that is
-	// really open elsewhere still refuses after them.
-	for try := 1; try <= 4 && errors.Is(err, client.ErrBusy); try++ {
-		time.Sleep(2 * time.Second)
-		t, err = client.Open(ctx, k, d, relay)
-	}
+	t, err := openTunnel(ctx, k, d, relay)
 	if err != nil {
 		return nil, err
 	}
@@ -424,6 +425,33 @@ func connect(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay b
 	// The adb transport needs a moment to come up after connect.
 	exec.Command("adb", "-s", t.Addr, "wait-for-device").Run()
 	return &tunnel{t}, nil
+}
+
+// openTunnel opens a tunnel to the device and returns it with no adb set up on it (the caller decides). Opening
+// crosses a flaky path: the MQTT broker, then a WebRTC peer connection that gathers addresses via public STUN
+// servers. A first attempt can miss on a transient broker or address-gathering hiccup, and the device also needs
+// about a second to forget a previous tunnel before it stops refusing a new one as busy. The whole handshake is
+// retried for a bounded time so a momentary glitch does not abort the command; a permanent problem (device off or
+// offline, this PC's key not on it) is not retried and fails at once.
+func openTunnel(ctx context.Context, k ed25519.PrivateKey, d client.Device, relay bool) (*client.Tunnel, error) {
+	fmt.Fprintf(os.Stderr, "minitunnel: connecting to %s ...\n", d.Name)
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		t, err := client.Open(ctx, k, d, relay)
+		if err == nil {
+			return t, nil
+		}
+		transient := errors.Is(err, client.ErrBusy) || errors.Is(err, client.ErrBroker) || errors.Is(err, link.ErrGathering)
+		if !transient || ctx.Err() != nil || time.Now().After(deadline) {
+			return nil, err
+		}
+		fmt.Fprintf(os.Stderr, "minitunnel: %v; retrying\n", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // Close ends the tunnel; the adb server forgets the address, so that no later adb command uses a tunnel that is gone.
@@ -506,7 +534,7 @@ func deviceCmd(name string, args []string) error {
 		relay, args = true, args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("what to do: shell, install, push, pull, adb or forward (minitunnel help)")
+		return errors.New("what to do: shell, run, install, push, pull, adb or forward (minitunnel help)")
 	}
 	d, err := client.LoadDevice(name)
 	if err != nil {
@@ -523,6 +551,26 @@ func deviceCmd(name string, args []string) error {
 			return errors.New("usage: minitunnel NAME self-update BINARY (for the device, e.g. build/minitunnel-armv7)")
 		}
 		return selfUpdate(ctx, k, d, relay, args[1])
+	}
+	if args[0] == "run" {
+		// Runs on the device straight through its minitunnel, not adb, so it still works when adbd is down. No adb
+		// is set up on the tunnel, so this never waits on the device's adb transport.
+		if len(args) < 2 {
+			return errors.New("usage: minitunnel NAME run COMMAND... (runs on the device without adb)")
+		}
+		t, err := openTunnel(ctx, k, d, relay)
+		if err != nil {
+			return err
+		}
+		defer t.Close()
+		code, err := t.Run(ctx, strings.Join(args[1:], " "), os.Stdout)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("the command exited %d", code)
+		}
+		return nil
 	}
 	t, err := connect(ctx, k, d, relay)
 	if err != nil {

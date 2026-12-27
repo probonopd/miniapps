@@ -1,0 +1,9 @@
+obj/
+Fleet.app/
+*.d
+*.o
+Tests/Model/GNUmakefile
+Tests/Model/tests.log
+Tests/Model/tests.sum
+Tests/Model/oldtests.*
+__pycache__/

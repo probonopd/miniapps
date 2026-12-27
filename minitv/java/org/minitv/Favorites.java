@@ -102,5 +102,7 @@ final class Favorites {
 			throw new IllegalStateException(e);
 		}
 		prefs.edit().putString("favorites", a.toString()).apply();
+		// The list is also told over MQTT (radio/stations), for whoever chooses a station from afar.
+		MqttService.stationsChanged();
 	}
 }

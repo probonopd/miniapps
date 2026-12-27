@@ -1,5 +1,7 @@
 package org.minitv;
 
+import android.util.Base64;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,7 +17,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -187,7 +188,7 @@ final class EdgeTts {
 		void open() throws IOException {
 			byte[] nonce = new byte[16];
 			RANDOM.nextBytes(nonce);
-			String key = Base64.getEncoder().encodeToString(nonce);
+			String key = Base64.encodeToString(nonce, Base64.NO_WRAP);
 			String request = "GET " + PATH + "?TrustedClientToken=" + TRUSTED_CLIENT_TOKEN + "&ConnectionId=" + connectId()
 					+ "&Sec-MS-GEC=" + secMsGec(System.currentTimeMillis() + clockSkewMs)
 					+ "&Sec-MS-GEC-Version=2-" + CHROMIUM_FULL_VERSION + " HTTP/1.1\r\n"
@@ -354,7 +355,7 @@ final class EdgeTts {
 		try {
 			byte[] sha1 = MessageDigest.getInstance("SHA-1")
 					.digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII));
-			return Base64.getEncoder().encodeToString(sha1);
+			return Base64.encodeToString(sha1, Base64.NO_WRAP);
 		} catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException(e);
 		}

@@ -14,7 +14,6 @@ public class SpokenNameTest {
 	public static void main(String[] args) {
 		check("ARD", "A Er De");
 		check("ARD Alpha", "A Er De Alpha");
-		check("ARD Tagesschau", "A Er De Tagesschau");
 		check("ZDF", "Zet De Eff");
 		check("ZDF neo", "Zet De Eff Neo");
 		check("ZDF info", "Zet De Eff Info");

@@ -105,6 +105,13 @@ type Options struct {
 	// Runs when the connection is lost (the library then reconnects by itself).
 	OnLost func()
 	Will   *Will
+	// Instance ends the client id. A side that leaves a last will sets it to something that is the same at every
+	// start and its own (the device: from its key): the broker then drops that side's connection from before a
+	// reboot when the new one logs in, and sends its will at once. With a new id at every start the broker keeps
+	// the dead connection until its keep-alive runs out and only then sends its will, over the retained state
+	// that the restarted side has published in the meantime. Empty: a random one, for sides of which several run
+	// with the same configuration (PCs), which would otherwise throw each other out without end.
+	Instance string
 }
 
 // Connect logs in; clientID tells the PC and the device apart in the broker's list. onConnect: see Options.
@@ -136,7 +143,11 @@ func ConnectWith(cfg Config, clientID string, o Options) (*Client, error) {
 		opts.SetTLSConfig(tc)
 	}
 	opts.AddBroker(fmt.Sprintf("%s://%s:%d", scheme, cfg.Host, cfg.Port))
-	opts.SetClientID(clientID + "-" + signal.NewID()[:8])
+	instance := o.Instance
+	if instance == "" {
+		instance = signal.NewID()[:8]
+	}
+	opts.SetClientID(clientID + "-" + instance)
 	opts.SetUsername(cfg.User)
 	opts.SetPassword(cfg.Password)
 	opts.SetCleanSession(true)

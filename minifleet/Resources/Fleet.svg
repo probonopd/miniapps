@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2026 Simon Peter
+
+  SPDX-License-Identifier: BSD-2-Clause
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <ellipse cx="64" cy="115" rx="62" ry="10" fill="#000000" fill-opacity="0.07"/>
+  <ellipse cx="64" cy="115" rx="56" ry="8" fill="#000000" fill-opacity="0.07"/>
+  <ellipse cx="64" cy="115" rx="48" ry="6" fill="#000000" fill-opacity="0.07"/>
+  <path d="M 50 17 Q 64 4 78 17" fill="none" stroke="#8a4b00" stroke-width="6.5" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 50 17 Q 64 4 78 17" fill="none" stroke="#ffa520" stroke-width="3.8" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 57 23 Q 64 17 71 23" fill="none" stroke="#8a4b00" stroke-width="6.5" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 57 23 Q 64 17 71 23" fill="none" stroke="#ffa520" stroke-width="3.8" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 57 84 L 71 84 L 74 100 L 54 100 Z" fill="#59616d" fill-opacity="1" stroke="#20252c" stroke-width="1.5" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="42" y="98" width="44" height="6" rx="3" ry="3" fill="#8b939f" fill-opacity="1" stroke="#20252c" stroke-width="1.5" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="10" y="27" width="108" height="66" rx="6" ry="6" fill="#2b3038" fill-opacity="1" stroke="#11141a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="12" y="29" width="104" height="3" rx="1.5" ry="1.5" fill="#ffffff" fill-opacity="0.22"/>
+  <rect x="15" y="33" width="98" height="54" rx="2" ry="2" fill="#2f74c8" fill-opacity="1"/>
+  <rect x="15" y="33" width="98" height="18" rx="2" ry="2" fill="#1d549f" fill-opacity="0.75"/>
+  <rect x="15" y="60" width="98" height="14" rx="0" ry="0" fill="#8cc4f2" fill-opacity="0.4"/>
+  <ellipse cx="91" cy="49" rx="7" ry="7" fill="#ffd24a" fill-opacity="1"/>
+  <path d="M 15 87 L 15 72 Q 34 58 57 72 Q 68 79 80 87 Z" fill="#2f8a4c" fill-opacity="1"/>
+  <path d="M 40 87 Q 80 56 113 68 L 113 87 Z" fill="#4caf5f" fill-opacity="1"/>
+  <path d="M 15 33 L 70 33 L 34 87 L 15 87 Z" fill="#ffffff" fill-opacity="0.11"/>
+  <path d="M 12 108 L 56 108 L 61 117 L 7 117 Z" fill="#8b939f" fill-opacity="1" stroke="#2a3038" stroke-width="1.8" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="4" y="70" width="60" height="42" rx="6" ry="6" fill="#dfe3e9" fill-opacity="1" stroke="#3a414b" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="6" y="72" width="56" height="3" rx="1.5" ry="1.5" fill="#ffffff" fill-opacity="0.9"/>
+  <rect x="9" y="75" width="50" height="32" rx="2" ry="2" fill="#202b4a" fill-opacity="1"/>
+  <ellipse cx="23" cy="91" rx="11" ry="11" fill="#f6f7fa" fill-opacity="1" stroke="#ffa520" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 23 84 L 23 91 L 28 94" fill="none" stroke="#202b4a" stroke-width="2.2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="39" y="82" width="16" height="4" rx="2" ry="2" fill="#ffffff" fill-opacity="0.95"/>
+  <rect x="39" y="90" width="12" height="3" rx="1.5" ry="1.5" fill="#8cc4f2" fill-opacity="1"/>
+  <rect x="39" y="97" width="15" height="3" rx="1.5" ry="1.5" fill="#8cc4f2" fill-opacity="0.7"/>
+  <path d="M 9 75 L 36 75 L 18 107 L 9 107 Z" fill="#ffffff" fill-opacity="0.1"/>
+  <rect x="88" y="56" width="34" height="62" rx="7" ry="7" fill="#3a414d" fill-opacity="1" stroke="#11141a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="91" y="58" width="28" height="2.5" rx="1.2" ry="1.2" fill="#ffffff" fill-opacity="0.3"/>
+  <rect x="92" y="64" width="26" height="44" rx="2" ry="2" fill="#27a35a" fill-opacity="1"/>
+  <rect x="92" y="64" width="26" height="20" rx="2" ry="2" fill="#5ccf86" fill-opacity="0.55"/>
+  <rect x="100" y="59.5" width="10" height="2" rx="1" ry="1" fill="#11141a" fill-opacity="1"/>
+  <ellipse cx="105" cy="113" rx="3" ry="3" fill="#aab1bd" fill-opacity="1"/>
+  <path d="M 98 86 L 103 92 L 113 79" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 92 64 L 108 64 L 92 100 Z" fill="#ffffff" fill-opacity="0.12"/>
+</svg>

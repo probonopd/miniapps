@@ -1,0 +1,13 @@
+GNUSTEP_INSTALLATION_DOMAIN = SYSTEM
+ADDITIONAL_INCLUDE_DIRS += -I../..
+ADDITIONAL_OBJCFLAGS += -Wall -Wno-deprecated
+
+# Every tool gets the whole model: the classes are small and depend on each other.
+MODEL_SOURCES = ../../FLBrokerSettings.m ../../FLMessage.m ../../FLDevice.m ../../FLFleet.m ../../FLCommand.m ../../FLSavedMessages.m ../../FLMessageOptions.m ../../FLSchedule.m ../../FLCall.m
+$(foreach t,$(TEST_TOOL_NAME),$(eval $(t)_OBJC_FILES += $(MODEL_SOURCES)))
+
+# Only the client test talks MQTT.
+t_FLMQTTClient_OBJC_FILES += ../../FLMQTTClient.m
+t_FLMQTTClient_TOOL_LIBS += $(shell pkg-config --libs libmosquitto)
+t_FLMQTTClient_OBJCFLAGS += $(shell pkg-config --cflags libmosquitto)
+../../FLMQTTClient.m_FILE_FLAGS += $(shell pkg-config --cflags libmosquitto)

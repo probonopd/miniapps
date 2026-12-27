@@ -1,0 +1,40 @@
+--- a/modules/ice/ice.c
++++ b/modules/ice/ice.c
+@@ -82,6 +82,10 @@
+ 	if (m->nstun != 0)
+ 		return;
+ 
++	/* The connectivity checks that follow keep the usual patience. */
++	stun_conf(icem_stun(m->icem))->rc = STUN_DEFAULT_RC;
++	stun_conf(icem_stun(m->icem))->rm = STUN_DEFAULT_RM;
++
+ 	debug("ice: all components gathered.\n");
+ 
+ 	if (err)
+@@ -117,6 +121,13 @@
+ 	if (err || scode > 0) {
+ 		warning("ice: comp %u: STUN Request failed: %m\n",
+ 			comp->id, err);
++		/* The host candidates are there without the server: a call
++		 * in the local network or over IPv6 needs no more, and the
++		 * far end still learns this side's public address from the
++		 * checks. Failing here ended every call whenever the server
++		 * did not answer. */
++		err = 0;
++		scode = 0;
+ 		goto out;
+ 	}
+ 
+@@ -155,6 +166,12 @@
+ 
+ 	debug("ice: gathering srflx for comp %u ..\n", comp->id);
+ 
++	/* A server that does not answer three requests within 3.5 s is not
++	 * waited for (the default is 39.5 s, with the call's set-up standing
++	 * still all that time). */
++	stun_conf(icem_stun(m->icem))->rc = 3;
++	stun_conf(icem_stun(m->icem))->rm = 4;
++
+ 	err = stun_request(&comp->ct_gath, icem_stun(m->icem), IPPROTO_UDP,
+ 			   comp->sock, &m->sess->srv, 0,
+ 			   STUN_METHOD_BINDING,

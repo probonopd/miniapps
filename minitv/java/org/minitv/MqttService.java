@@ -1,6 +1,7 @@
 package org.minitv;
 
 import android.app.Service;
+import android.app.UiModeManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -8,10 +9,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.ByteArrayInputStream;
@@ -41,6 +44,8 @@ public class MqttService extends Service {
 	// What MainActivity reports; published as <base>/state.
 	private static volatile MqttService instance;
 	private static volatile String channelName = "";
+	// The radio station that plays (its TuneIn id and its name); both empty when none does.
+	private static volatile String stationId = "", station = "";
 	private static volatile boolean picture;
 	// Standby (soft-off): "Ausschalten"/the power button stop the program and darken the screen while the device
 	// stays on and online. A real power-down is not this; it shows as the status topic going offline (the last will).
@@ -77,6 +82,8 @@ public class MqttService extends Service {
 	private SharedPreferences prefs;
 	private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
 	private final ExecutorService shells = Executors.newCachedThreadPool();
+	// Power and volume through the device's own adbd (wireless debugging), the only on-device route that may inject.
+	private Atv atv;
 	private ScheduledFuture<?> statePending;
 	private boolean stopped;
 	// Topics whose retained command this device just cleared: the empty message that comes back is not a command.
@@ -178,6 +185,22 @@ public class MqttService extends Service {
 		if (s != null) s.scheduleState();
 	}
 
+	/** Called when the stations with a heart change (Favorites): radio/stations follows. */
+	static void stationsChanged() {
+		MqttService s = instance;
+		if (s != null) s.worker.execute(s::publishStations);
+	}
+
+	/** Called when the radio plays a station, or none (null: nothing chosen yet, or not on the radio). */
+	static void stationChanged(String id, String name) {
+		String newId = id == null ? "" : id, newName = name == null ? "" : name;
+		if (newId.equals(stationId) && newName.equals(station)) return;
+		stationId = newId;
+		station = newName;
+		MqttService s = instance;
+		if (s != null) s.scheduleState();
+	}
+
 	/** Called when the TV enters standby ("Ausschalten") or leaves it (state "power": on/standby). */
 	static void standbyChanged(boolean inStandby) {
 		if (inStandby == standby) {
@@ -272,6 +295,7 @@ public class MqttService extends Service {
 			}
 		}, offline("connection lost (crash, power loss or network)", false));
 		instance = this;
+		atv = new Atv(this);
 		checkSchedule();
 		registerReceiver(shutdown, new IntentFilter(Intent.ACTION_SHUTDOWN));
 		client.start();
@@ -283,6 +307,7 @@ public class MqttService extends Service {
 		worker.execute(this::publishDiscovery);
 		worker.execute(this::publishPlaylist);
 		worker.execute(this::publishConfig);
+		worker.execute(this::publishStations);
 		client.subscribe(cfg.topic + "/set/#");
 		client.subscribe(cfg.topic + "/cmd/#");
 		publishState();
@@ -299,6 +324,14 @@ public class MqttService extends Service {
 		publish("errors", e.toString(), false);
 		prefs.edit().putString("last_error", e.toString()).apply();
 		scheduleState();
+	}
+
+	/**
+	 * radio/stations, retained: the stations with a heart, [{"id","name"}], which cmd/radio takes. Read from where
+	 * they are kept, so that the list is there also when the TV has not run since the device started.
+	 */
+	private void publishStations() {
+		publish("radio/stations", Radio.stationsJson(new Favorites(this).list()), true);
 	}
 
 	private void flushErrors() {
@@ -335,6 +368,23 @@ public class MqttService extends Service {
 					.put("unit_of_measurement", "%"));
 			entity(uid, "binary_sensor", "picture", new JSONObject().put("name", "Picture").put("icon", "mdi:image")
 					.put("state_topic", state).put("value_template", "{{ 'ON' if value_json.picture else 'OFF' }}"));
+			// TV power control. These buttons only name the commands; whatever carries them out runs on the TV itself.
+			// Shown only on a television (the Echo Show and the like keep the brightness-flag screen control).
+			// Standby and deep standby both put the TV to sleep through its own adbd, which then goes unreachable, so
+			// there is no network wake: only the remote or CEC brings the TV back. Hence no "Wake" button.
+			if (isTelevision()) {
+				entity(uid, "button", "standby", new JSONObject().put("name", "Standby").put("icon", "mdi:television-off")
+						.put("command_topic", cfg.topic + "/cmd/standby"));
+				entity(uid, "button", "deep_standby", new JSONObject().put("name", "Deep standby").put("icon", "mdi:power-sleep")
+						.put("command_topic", cfg.topic + "/cmd/deep-standby"));
+				entity(uid, "button", "power_off", new JSONObject().put("name", "Power off").put("icon", "mdi:power")
+						.put("command_topic", cfg.topic + "/cmd/power-off"));
+				entity(uid, "button", "reboot", new JSONObject().put("name", "Reboot").put("icon", "mdi:restart")
+						.put("device_class", "restart").put("command_topic", cfg.topic + "/cmd/reboot"));
+				entity(uid, "binary_sensor", "display", new JSONObject().put("name", "Display").put("icon", "mdi:television")
+						.put("device_class", "power").put("state_topic", state)
+						.put("value_template", "{{ 'ON' if value_json.display == 'on' else 'OFF' }}"));
+			}
 			String config = cfg.topic + "/config";
 			for (String[] sw : new String[][] { { "footer", "Footer" }, { "header", "Header" }, { "header_number", "Header with number" }, { "clock", "Clock" }, { "guide", "Programme guide" } }) {
 				entity(uid, "switch", sw[0], new JSONObject().put("name", sw[1]).put("entity_category", "config")
@@ -469,7 +519,9 @@ public class MqttService extends Service {
 	private String online(String previousStop) {
 		try {
 			return new JSONObject().put("state", "online").put("since", since).put("previous_stop", previousStop)
-					.put("url", cfg.url).put("shell", cfg.shell).put("jitsi", cfg.jitsi).put("speech", cfg.speech).toString();
+					.put("url", cfg.url).put("shell", cfg.shell).put("jitsi", cfg.jitsi).put("speech", cfg.speech)
+					// cmd/off and cmd/on are understood (apps that steer the device show their buttons by this).
+					.put("off", true).toString();
 		} catch (JSONException e) {
 			return "{\"state\":\"online\"}";
 		}
@@ -508,7 +560,9 @@ public class MqttService extends Service {
 			boolean reportedPicture = !standby && picture;
 			String reportedScreen = standby ? "standby" : screen;
 			JSONObject o = new JSONObject().put("channel", reportedChannel).put("picture", reportedPicture).put("screen", reportedScreen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
+					.put("station", standby ? "" : station).put("station_id", standby ? "" : stationId)
 					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("power", standby ? "standby" : "on").put("tv", MainActivity.running && !standby)
+					.put("display", interactive() ? "on" : "off")
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
 					.put("uptime_s", now / 1000)
 					.put("last_key_s_ago", lastKey == 0 ? JSONObject.NULL : (Object) ((now - lastKey) / 1000));
@@ -518,6 +572,25 @@ public class MqttService extends Service {
 		} catch (Exception e) {
 			Log.w("minitv", "mqtt state: " + e);
 		}
+	}
+
+	/** Whether the display is on now. On a TV this follows a real standby (display off) that the host sets, which
+	 *  the app's own "standby" flag does not, so the power state reported to Home Assistant stays truthful. */
+	private boolean interactive() {
+		PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+		return pm == null || pm.isInteractive();
+	}
+
+	/** Whether this device is a television. Real power control (standby/off/reboot) is offered only here; a device
+	 *  like the Echo Show keeps the brightness-flag screen control (cmd/screen) instead. */
+	private boolean isTelevision() {
+		UiModeManager ui = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+		if (ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+			return true;
+		}
+		PackageManager pm = getPackageManager();
+		return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+				|| pm.hasSystemFeature("android.hardware.type.television");
 	}
 
 	/**
@@ -583,6 +656,72 @@ public class MqttService extends Service {
 			case "cmd/home":
 				// Leave whatever app is in front (a YouTube video) and come back to the TV, where it was.
 				send(new Intent());
+				break;
+			case "cmd/radio": {
+				// The radio channel every playlist has; cmd/home goes back to the TV. With a station of
+				// radio/stations (its id or its name) that station plays.
+				if (payload.trim().isEmpty()) {
+					send(new Intent().putExtra("radio", true));
+					break;
+				}
+				Radio.Item wanted = Radio.station(new Favorites(this).list(), payload);
+				if (wanted == null) {
+					result(command, false, "not one of radio/stations");
+				} else {
+					send(new Intent().putExtra("radio_station", wanted.id));
+					result(command, true, wanted.name);
+				}
+				break;
+			}
+			case "cmd/off":
+				// What the red power button on the screen does: the program stops and the display darkens.
+				if (MainActivity.running) {
+					send(new Intent().putExtra("power_off", true));
+					result(command, true, "off");
+				} else {
+					// Starting the TV to turn it off would light the screen for nothing.
+					result(command, true, "the TV is not running");
+				}
+				break;
+			case "cmd/on":
+				// Any start of the TV turns it on again; this one asks for nothing else.
+				send(new Intent());
+				result(command, true, "on");
+				break;
+			case "cmd/radio-next":
+				send(new Intent().putExtra("radio_step", 1));
+				break;
+			case "cmd/radio-prev":
+				send(new Intent().putExtra("radio_step", -1));
+				break;
+			case "cmd/volume-up":
+				// The TV's own volume key over local adbd when available; the media stream otherwise.
+				if (atv.available()) {
+					atvKey(command, Atv.KEYCODE_VOLUME_UP);
+				} else {
+					stepVolume(5);
+				}
+				break;
+			case "cmd/volume-down":
+				if (atv.available()) {
+					atvKey(command, Atv.KEYCODE_VOLUME_DOWN);
+				} else {
+					stepVolume(-5);
+				}
+				break;
+			case "cmd/standby":
+				atvKey(command, Atv.KEYCODE_SLEEP);
+				break;
+			case "cmd/deep-standby":
+				// A deeper suspend than standby: ignores wakelocks and drops the network, so only the remote or CEC
+				// wakes it afterwards.
+				atvShell(command, "svc power forcesuspend");
+				break;
+			case "cmd/power-off":
+				atvShell(command, "svc power shutdown");
+				break;
+			case "cmd/reboot":
+				atvShell(command, "svc power reboot");
 				break;
 			case "cmd/jitsi":
 				jitsi(payload);
@@ -980,9 +1119,41 @@ public class MqttService extends Service {
 			return false;
 		}
 		view.setPackage(r.activityInfo.packageName);
-		startActivity(view);
+		// A sent video is just that video: SmartTube then closes its player at the end, which shows the TV again,
+		// instead of playing on with suggestions. Apps that do not know the extra ignore it.
+		view.putExtra("finish_on_ended", true);
+		// SmartTube only closes back to the app underneath if it was not already on screen when the link arrived,
+		// otherwise it ends on its own start page. So the TV comes forward first, and needs a moment to do so.
+		send(new Intent());
+		clock.removeCallbacks(foreignWatch);
+		clock.postDelayed(() -> startActivity(view), 1000);
+		foreignQuietChecks = 0;
+		clock.postDelayed(foreignWatch, FOREIGN_LOAD_MS);
 		return true;
 	}
+
+	// The other app must never keep the TV on a screen that plays nothing (its start page, a pause, an error),
+	// and it cannot be trusted or asked to leave. Without any special permission, silence is what tells that apart.
+	// The time to load is longer than the patience afterwards, which only has to outlast rebuffering.
+	private static final int FOREIGN_LOAD_MS = 20000, FOREIGN_CHECK_MS = 5000, FOREIGN_QUIET_CHECKS = 3;
+	private int foreignQuietChecks;
+	private final Runnable foreignWatch = new Runnable() {
+		@Override
+		public void run() {
+			if (MainActivity.running) {
+				return;
+			}
+			// With the screen off nobody is stuck, and coming forward could light it again: look again later.
+			boolean dark = !((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+			boolean playing = ((AudioManager) getSystemService(AUDIO_SERVICE)).isMusicActive();
+			foreignQuietChecks = dark || playing ? 0 : foreignQuietChecks + 1;
+			if (foreignQuietChecks >= FOREIGN_QUIET_CHECKS) {
+				send(new Intent());
+			}
+			// Also after sending: only the TV really being in front ends the watch.
+			clock.postDelayed(this, FOREIGN_CHECK_MS);
+		}
+	};
 
 	private void setVolume(int percent) {
 		AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -991,12 +1162,43 @@ public class MqttService extends Service {
 		scheduleState();
 	}
 
+	/** Sends a key to the TV's own remote service (standby, wake, volume) off the MQTT thread, and reports it. */
+	private void atvKey(String command, int keyCode) {
+		shells.execute(() -> {
+			try {
+				atv.key(keyCode);
+				result(command, true, "ok");
+			} catch (java.io.IOException e) {
+				result(command, false, e.getMessage());
+			}
+		});
+	}
+
+	/** Runs one shell command on the device through local adbd, off the MQTT thread, and reports the outcome. */
+	private void atvShell(String command, String shellCommand) {
+		shells.execute(() -> {
+			try {
+				atv.shell(shellCommand);
+				result(command, true, "ok");
+			} catch (java.io.IOException e) {
+				result(command, false, e.getMessage());
+			}
+		});
+	}
+
+	/** One step up or down from the volume now, for the remote's +/- buttons. */
+	private void stepVolume(int delta) {
+		AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+		int max = Math.max(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 1);
+		setVolume(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max + delta);
+	}
+
 	/** Runs the command as this app's user, 30 s at most, and publishes exit code and the first 16 KB of output. */
 	private void shell(String command) {
 		shells.execute(() -> {
 			try {
 				Process p = new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start();
-				worker.schedule(p::destroyForcibly, SHELL_TIMEOUT_S, TimeUnit.SECONDS);
+				worker.schedule(p::destroy, SHELL_TIMEOUT_S, TimeUnit.SECONDS);
 				ByteArrayOutputStream out = new ByteArrayOutputStream();
 				try (InputStream in = p.getInputStream()) {
 					byte[] buffer = new byte[4096];
@@ -1068,6 +1270,7 @@ public class MqttService extends Service {
 	@Override
 	public void onDestroy() {
 		clock.removeCallbacks(scheduleTick);
+		clock.removeCallbacks(foreignWatch);
 		stopCleanly("app stopped");
 		instance = null;
 		try {

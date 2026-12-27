@@ -29,6 +29,7 @@ import (
 	"github.com/probonopd/miniapps/minitunnel/internal/gateway"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
+	"github.com/probonopd/miniapps/minitunnel/internal/remote"
 	"github.com/probonopd/miniapps/minitunnel/internal/signal"
 )
 
@@ -250,12 +251,15 @@ func (s *Service) Run(ctx context.Context) error {
 	for uid, name := range s.appUIDs {
 		s.logger.Printf("gateway: %s (uid %d) may connect", name, uid)
 	}
-	if err := s.connect(); err != nil {
-		return err
-	}
+	// Before the broker connection: a second service started by mistake fails here. With the device's client id it
+	// would otherwise throw the running service's connection out first.
 	ln, err := net.Listen("unix", GatewayAddress)
 	if err != nil {
 		return fmt.Errorf("gateway: %w", err)
+	}
+	if err := s.connect(); err != nil {
+		ln.Close()
+		return err
 	}
 	go func() {
 		<-ctx.Done()
@@ -277,7 +281,8 @@ func (s *Service) connect() error {
 		}
 	}
 	cl, err := broker.ConnectWith(s.cfg.Broker, "minitunnel-device", broker.Options{
-		Will: will,
+		Will:     will,
+		Instance: s.instance(),
 		OnConnect: func(cl *broker.Client) {
 			if err := cl.Subscribe(s.cfg.Broker.Requests(), s.request); err != nil {
 				s.logger.Printf("subscribe: %v", err)
@@ -297,6 +302,13 @@ func (s *Service) connect() error {
 	s.client = cl
 	s.clientMu.Unlock()
 	return nil
+}
+
+// instance names this device in its broker client id (broker.Options.Instance): from its key, which no other
+// device has and which stays over reboots and updates.
+func (s *Service) instance() string {
+	sum := sha256.Sum256(s.PublicKey())
+	return hex.EncodeToString(sum[:4])
 }
 
 func (s *Service) conn() *broker.Client {
@@ -481,25 +493,38 @@ func (s *Service) session(req signal.Body, owner ed25519.PublicKey, t *tenancy, 
 	for {
 		select {
 		case c := <-peer.Channels():
-			if c.Label != link.LabelADB {
-				// Only adb: a channel for anything else is closed unanswered.
+			switch c.Label {
+			case link.LabelADB:
+				conn, err := s.dialADB()
+				if err != nil {
+					s.logger.Printf("tunnel %s: adb: %v", req.Session[:8], err)
+					c.Close()
+					continue
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					toADB, fromADB := link.Bridge(c, conn, func() { last.Store(time.Now().UnixNano()) })
+					in.Add(toADB)
+					out.Add(fromADB)
+				}()
+			case remote.Label:
+				// A command run straight through this process, not adbd, so the owner can still reach the device
+				// (to restart a wedged adbd, say) when adb itself is down.
+				s.logger.Printf("tunnel %s: command channel", req.Session[:8])
+				last.Store(time.Now().UnixNano())
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := remote.Serve(c); err != nil {
+						s.logger.Printf("tunnel %s: command: %v", req.Session[:8], err)
+					}
+				}()
+			default:
+				// A channel for anything else is closed unanswered.
 				s.logger.Printf("tunnel %s: channel %q refused", req.Session[:8], c.Label)
 				c.Close()
-				continue
 			}
-			conn, err := s.dialADB()
-			if err != nil {
-				s.logger.Printf("tunnel %s: adb: %v", req.Session[:8], err)
-				c.Close()
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				toADB, fromADB := link.Bridge(c, conn, func() { last.Store(time.Now().UnixNano()) })
-				in.Add(toADB)
-				out.Add(fromADB)
-			}()
 		case <-peer.Done():
 			// The copies end once the connection is closed; they are waited for briefly, never without limit.
 			peer.Close()

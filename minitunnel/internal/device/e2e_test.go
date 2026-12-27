@@ -292,3 +292,98 @@ func TestAKilledPCFreesTheDevice(t *testing.T) {
 		time.Sleep(3 * time.Second)
 	}
 }
+
+// deadLink carries one connection to addr and can be cut without a goodbye, like the connection of a device that
+// lost power: the broker still holds it, and nothing new comes through.
+func deadLink(t *testing.T, addr string) (port int, cut func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := make(chan net.Conn, 2)
+	go func() {
+		in, err := ln.Accept()
+		ln.Close()
+		if err != nil {
+			return
+		}
+		out, err := net.Dial("tcp", addr)
+		if err != nil {
+			in.Close()
+			return
+		}
+		conns <- in
+		conns <- out
+		go io.Copy(out, in)
+		io.Copy(in, out)
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, func() {
+		ln.Close()
+		for i := 0; i < 2; i++ {
+			select {
+			case c := <-conns:
+				c.Close()
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first service never connected")
+			}
+		}
+	}
+}
+
+func TestStatusStaysOnlineAfterAReboot(t *testing.T) {
+	bc := startBroker(t)
+	fakeADB(t)
+	status := bc.Topic + "/status"
+	dir := t.TempDir()
+	os.Chmod(dir, 0o700)
+	will, _ := json.Marshal(broker.Will{Topic: status, Payload: "offline", Retain: true})
+	os.WriteFile(filepath.Join(dir, device.WillFile), will, 0o600)
+	serve := func(bc broker.Config) {
+		cfg, _ := json.Marshal(device.Config{Broker: bc})
+		os.WriteFile(filepath.Join(dir, device.ConfigFile), cfg, 0o600)
+		s, err := device.New(dir, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go s.Run(ctx)
+		t.Cleanup(cancel)
+		time.Sleep(time.Second)
+	}
+
+	// Before the reboot: the broker does not learn that this connection is gone until its keep-alive runs out.
+	old := bc
+	var cut func()
+	old.Port, cut = deadLink(t, fmt.Sprintf("%s:%d", bc.Host, bc.Port))
+	serve(old)
+
+	// After the reboot: the same device connects again and its app reports the device online.
+	device.GatewayAddress = fmt.Sprintf("@minitunnel-mqtt-test-%d-rebooted", os.Getpid())
+	serve(bc)
+	app, err := broker.Connect(bc, "test-app", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if err := app.PublishRetained(status, []byte("online"), true); err != nil {
+		t.Fatal(err)
+	}
+
+	// The keep-alive of the old connection runs out.
+	cut()
+	time.Sleep(time.Second)
+
+	got := make(chan string, 4)
+	if err := app.SubscribeAll(status, func(_ string, payload []byte, _ bool) { got <- string(payload) }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case s := <-got:
+		if s != "online" {
+			t.Fatalf("status is %q: the will of the connection from before the reboot replaced it", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no retained status")
+	}
+}

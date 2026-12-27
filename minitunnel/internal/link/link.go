@@ -34,8 +34,12 @@ const (
 	maxMessage  = 64 * 1024
 	bufferHigh  = 1 << 20
 	bufferLow   = 256 * 1024
-	gatherLimit = 15 * time.Second
+	gatherLimit = 25 * time.Second
 )
+
+// ErrGathering: ICE address gathering did not finish in time. Usually a slow or briefly unreachable public STUN
+// server; a fresh attempt commonly succeeds, so it is worth a retry.
+var ErrGathering = errors.New("gathering addresses took too long")
 
 // Peer is one end of a link.
 type Peer struct {
@@ -94,7 +98,7 @@ func (p *Peer) complete() (string, error) {
 	select {
 	case <-done:
 	case <-time.After(gatherLimit):
-		return "", errors.New("gathering addresses took too long")
+		return "", ErrGathering
 	}
 	return p.pc.LocalDescription().SDP, nil
 }

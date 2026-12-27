@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -102,13 +103,37 @@ type Tunnel struct {
 	wg       sync.WaitGroup
 }
 
+// dbg, when MINITUNNEL_DEBUG is set, logs each stage of opening a tunnel (with the broker library's own messages),
+// so a slow or stuck connect shows where its time goes.
+var dbg = func() *log.Logger {
+	if os.Getenv("MINITUNNEL_DEBUG") == "" {
+		return nil
+	}
+	l := log.New(os.Stderr, "minitunnel: ", log.LstdFlags|log.Lmicroseconds)
+	broker.Logger = l
+	return l
+}()
+
+func dbgf(format string, a ...any) {
+	if dbg != nil {
+		dbg.Printf(format, a...)
+	}
+}
+
 // ErrBusy: the device has another tunnel open.
 var ErrBusy = errors.New(signal.ReasonBusy)
+
+// ErrBroker: the broker could not be reached in time. A transient network or name-resolution problem that the
+// background reconnect did not clear within BrokerWaitLimit; worth another try.
+var ErrBroker = errors.New("cannot reach the broker")
 
 // Timeouts of opening a tunnel.
 var (
 	ReplyLimit   = 30 * time.Second
 	ConnectLimit = 30 * time.Second
+	// How long to wait for the broker connection to come up before giving up. The MQTT client keeps retrying in the
+	// background, so a momentary DNS or TLS hiccup on the first attempt should not abort the whole command.
+	BrokerWaitLimit = 45 * time.Second
 )
 
 // Open asks the device for a tunnel and waits until it is connected.
@@ -120,14 +145,28 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 	if relay {
 		return nil, errors.New("relay through the broker is not built yet")
 	}
+	dbgf("connecting to broker %s", d.Broker.Host)
 	cl, err := broker.Connect(d.Broker, "minitunnel-pc", nil)
 	if err != nil {
 		return nil, fmt.Errorf("broker: %w", err)
 	}
 	if !cl.Connected() {
-		// Connect goes on trying in the background, for the device's service; here someone waits for an answer.
-		cl.Close()
-		return nil, fmt.Errorf("this PC cannot reach the broker %s: check its network and name resolution", d.Broker.Host)
+		dbgf("broker not up yet, waiting up to %s for the background reconnect", BrokerWaitLimit)
+		// Connect keeps trying in the background; wait out a short grace period for it to come up rather than giving
+		// up on a momentary network or name-resolution hiccup.
+		deadline := time.Now().Add(BrokerWaitLimit)
+		for !cl.Connected() {
+			if time.Now().After(deadline) {
+				cl.Close()
+				return nil, fmt.Errorf("%w %s: check its network and name resolution", ErrBroker, d.Broker.Host)
+			}
+			select {
+			case <-ctx.Done():
+				cl.Close()
+				return nil, ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
 	t := &Tunnel{client: cl}
 	ok := false
@@ -136,11 +175,13 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 			t.Close()
 		}
 	}()
+	dbgf("broker up; gathering ICE addresses")
 	peer, offer, err := link.Offer(d.STUN)
 	if err != nil {
 		return nil, err
 	}
 	t.peer = peer
+	dbgf("offer ready; sending request to the device and waiting up to %s for its answer", ReplyLimit)
 	session := signal.NewID()
 	replies := make(chan []byte, 8)
 	// Subscribed before the request goes out: the answer can come back faster than a late subscription.
@@ -189,12 +230,14 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 			return nil, ctx.Err()
 		}
 	}
+	dbgf("device answered; connecting the peer (up to %s)", ConnectLimit)
 	cctx, cancel := context.WithTimeout(ctx, ConnectLimit)
 	err = peer.WaitConnected(cctx)
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("%w (both routers block direct connections; --relay goes through the broker)", err)
 	}
+	dbgf("peer connected; tunnel is up")
 	// Signaling is done: the broker is not needed while the tunnel runs.
 	cl.Close()
 	t.client = nil

@@ -251,7 +251,7 @@ jobs:
   # key, and minicall trusts minitv by it) and publishes. Only here, only from main: the key is a secret of the
   # environment "release", which nothing else may use. This job runs nothing but our sign.py.
   release:
-    needs: [apks, miniha, minitunnel]
+    needs: [apks, miniha, minitunnel, minicall-helper]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: release
@@ -279,6 +279,12 @@ jobs:
         with:
           name: minitunnel-binaries
           path: minitunnel-bin
+      # Fleet on a PC runs the very program the x86_64 APK packs (a static Linux binary), so that build is
+      # released as it is rather than built a second time.
+      - uses: actions/download-artifact@v8
+        with:
+          name: minicall-helper-x86_64
+          path: minicall-helper-bin
       - name: Sign
         env:
           SIGNING_KEY: ${{ secrets.MINIAPPS_SIGNING_KEY }}
@@ -303,5 +309,6 @@ jobs:
           for app in miniha minitunnel; do
             for f in "$app-bin/$app"-*; do mv "$f" "dist/$(basename "$f" | sed "s/^$app-/$app-$VERSION-/")"; done
           done
+          install -m 755 minicall-helper-bin/baresip "dist/minicall-helper-$VERSION-linux-amd64"
           gh release create "v$VERSION" dist/* --verify-tag --title "miniapps $VERSION" --notes \
-            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam, minible and minikeys run on all. minitunnel ships both the on-device app (one APK per processor) and its PC end; miniha and minitunnel's PC end come as static binaries per OS and processor (<app>-$VERSION-<os>-<arch>). Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."
+            "Built from $GITHUB_SHA. One APK per app and processor: armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86_64 (Intel); minicaptive, minicam, minible and minikeys run on all. minitunnel ships both the on-device app (one APK per processor) and its PC end; miniha and minitunnel's PC end come as static binaries per OS and processor (<app>-$VERSION-<os>-<arch>). minicall-helper-$VERSION-linux-amd64 is the call engine Fleet runs on a PC. Obtainium: add https://github.com/$GITHUB_REPOSITORY once per app with \"Filter APKs by regular expression\" set to the app's name, e.g. ^minicall-."

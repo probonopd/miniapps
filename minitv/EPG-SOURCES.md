@@ -13,7 +13,7 @@ curl -H 'Accept-Encoding: gzip' --compressed 'https://programm-api.ard.de/progra
 
 - Without `day` it returns today. `day=YYYY-MM-DD` works from yesterday to 7 days ahead (the 8th day: 404).
   `channelIds=swr` narrows to one channel. About 0.3 MB gzipped (today) to 1.4 MB (other days) for all channels.
-- `channels[]` has `id` = daserste, one, alpha, tagesschau24, phoenix, arte, 3sat, kika, br, hr, mdr, ndr, rbb, sr,
+- `channels[]` has `id` = daserste, one, alpha, phoenix, arte, 3sat, kika, br, hr, mdr, ndr, rbb, sr,
   swr, wdr, radiobremen. One entry per broadcaster: no split into BR Nord/Sued, MDR states, NDR states, SWR RP
   (the SWR entry is the Baden-Wuerttemberg program, WDR is Cologne).
 - Programmes: `channels[].timeSlots[][]`, each with `title`, `subline`, `synopsis`, `duration` (seconds),
@@ -70,7 +70,7 @@ curl -s --compressed -H 'Api-Auth: Bearer <token>' -H 'Accept: application/vnd.d
 
 ## Others
 
-- phoenix, KiKA, ONE, ARD alpha, tagesschau24, ARTE, 3sat: in the ARD programm-api (and 3sat, KiKA, phoenix also
+- phoenix, KiKA, ONE, ARD alpha, ARTE, 3sat: in the ARD programm-api (and 3sat, KiKA, phoenix also
   in the ZDF API above).
 - DW: Zapp documents `https://api.dw.com/api/epg/4?languageId=1&days=1`, which is 404 today. The ARD `/now` has DW
   now/next. The DW web app uses `https://www.dw.com/graphql` (seen in MediaHubMX/addons `dw/addon.mjs`; not tested).

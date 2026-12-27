@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.minitv.tuner"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <!-- Read the channels the privileged tuner input service has scanned into the standard TvProvider. This is a
+         runtime (dangerous) permission: request it at first start, or grant it with `pm grant` over adb. -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <!-- A message or a live picture keeps the screen awake. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Shown on a TV, driven by a remote; not a touch device. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- The tuner is reached through the system TV input framework, not directly. -->
+    <uses-feature android:name="android.software.live_tv" android:required="false" />
+    <application
+        android:label="Tuner"
+        android:icon="@drawable/ic_tuner"
+        android:banner="@drawable/ic_tuner"
+        android:hardwareAccelerated="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

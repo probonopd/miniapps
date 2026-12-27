@@ -1,0 +1,7 @@
+# url-base|path (all downloads of the build; sha256 pinned in libs.sha256)
+G|com/android/tools/r8/9.5.28/r8-9.5.28.jar
+# Android API stubs to compile against (android.media.tv.TvView, TvInputManager, TvContract); not shipped.
+M|org/robolectric/android-all/11-robolectric-6757853/android-all-11-robolectric-6757853.jar
+# FreeSans Bold, the one typeface of the UI, so it looks like minitv (GNU FreeFont, GPLv3 with the font exception:
+# embedding it in an app does not make that app GPL).
+U|https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip
