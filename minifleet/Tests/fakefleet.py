@@ -44,8 +44,31 @@ def iso(t=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
 
 
-def check_schedule(entries):
-    """As minitv Settings.checkSchedule: None when the device would take it, else what is wrong."""
+def check_action(o):
+    """As minitv Schedule.checkAction: None when the entry's action is fine, else what is wrong."""
+    action = o.get("action", "message")
+    if action == "message":
+        return None
+    if action not in ("radio", "off"):
+        return "action message, radio or off"
+    if "text" in o:
+        return "text only with a message"
+    if action == "off":
+        return None
+    station = o.get("station")
+    if not isinstance(station, str) or not station.strip() or len(station) > 64:
+        return "station 1 to 64 characters"
+    minutes = o.get("minutes")
+    if type(minutes) is not int or not 1 <= minutes <= 1440:
+        return "minutes 1 to 1440"
+    if "station_name" in o and not isinstance(o["station_name"], str):
+        return "station_name a text"
+    return None
+
+
+def check_schedule(entries, actions):
+    """As minitv Settings.checkSchedule: None when the device would take it, else what is wrong. Without
+    `actions` as a minitv from before the schedule actions, to which every entry is a message."""
     if not isinstance(entries, list):
         return "schedule: not a JSON array"
     if len(entries) > 20:
@@ -54,8 +77,12 @@ def check_schedule(entries):
         where = "schedule[%d]: " % i
         if not isinstance(o, dict):
             return where + "not an object"
+        problem = check_action(o) if actions else None
+        if problem:
+            return where + problem
         text = o.get("text", "")
-        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+        message = not actions or o.get("action", "message") == "message"
+        if message and (not isinstance(text, str) or not text.strip() or len(text) > 500):
             return where + "text 1 to 500 characters"
         for key in ("from", "to"):
             if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(o.get(key, ""))):
@@ -66,7 +93,7 @@ def check_schedule(entries):
         if "enabled" in o and not isinstance(o["enabled"], bool):
             return where + "enabled true or false"
         # A text the fake device refuses, so that a refusal can be seen in the app.
-        if "REFUSE" in text:
+        if isinstance(text, str) and "REFUSE" in text:
             return where + "refused for the test"
     return None
 
@@ -84,11 +111,13 @@ class Television:
                        "jitsi_room": "", "message_mode": "text", "message_seconds": 0, "speech_repeat": 1,
                        "speech_pause": 5, "ivona": False, "ivona_voices": []}
         self.channels = ["One", "Two", "Three"]
-        # A newer minitv: it tells its radio stations and takes cmd/radio with one of them, cmd/off and cmd/on.
+        # A newer minitv: it tells its radio stations and takes cmd/radio with one of them, cmd/off and cmd/on,
+        # and its schedule can play the radio for some minutes and turn off.
         self.stations = []
         if radio:
             self.channels.append("Radio")
             self.flags["off"] = True
+            self.flags["schedule_actions"] = ["radio", "off"]
             self.stations = [{"id": "s1001", "name": "One FM"}, {"id": "s1002", "name": "Radio Two"},
                              {"id": "s1003", "name": "Jazz Three"}]
             self.state.update({"station": "", "station_id": ""})
@@ -237,7 +266,7 @@ class Television:
                     value = json.loads(payload)
                 except ValueError:
                     value = None
-                problem = check_schedule(value) if key == "schedule" else None
+                problem = check_schedule(value, "schedule_actions" in self.flags) if key == "schedule" else None
                 if problem:
                     await self.result(command, False, problem)
                     return
@@ -255,6 +284,9 @@ SCHEDULE = [
     {"id": "bettzeit", "text": "Bettzeit", "from": "21:00", "to": "05:00", "every": 30, "enabled": False,
      "mode": "both", "show_seconds": 0, "repeat": 2, "pause": 5},
     {"text": "Guten Morgen", "from": "08:00", "to": "08:01", "every": 60, "color": "red"},
+    {"id": "radio-one-fm", "action": "radio", "station": "s1001", "station_name": "One FM", "minutes": 30,
+     "from": "07:00", "to": "07:01", "every": 1440},
+    {"id": "off", "action": "off", "from": "22:30", "to": "22:31", "every": 1440, "enabled": False},
 ]
 
 TVS = {}

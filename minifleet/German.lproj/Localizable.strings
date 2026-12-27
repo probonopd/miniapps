@@ -274,7 +274,7 @@
 "The schedule could not be sent." = "Der Zeitplan konnte nicht gesendet werden.";
 "The device refused it: %@" = "Das Ger\u00e4t hat es abgelehnt: %@";
 "The device did not answer. Whether it took the change shows in the list and in Activity." = "Das Ger\u00e4t hat nicht geantwortet. Ob es die \u00c4nderung \u00fcbernommen hat, zeigen die Liste und die Aktivit\u00e4t.";
-"Schedule: %d messages" = "Zeitplan: %d Nachrichten";
+"Schedule: %d entries" = "Zeitplan: %d Einträge";
 "Remove \"%@\" from the schedule?" = "\"%@\" aus dem Zeitplan entfernen?";
 "\"%@\" will no longer bring this message up. To pause it only, switch it off in the list." = "\"%@\" zeigt diese Nachricht dann nicht mehr. Um sie nur zu pausieren, in der Liste ausschalten.";
 "Babyphone" = "Babyphone";
@@ -389,3 +389,24 @@
 "interrupted" = "unterbrochen";
 "Not known whether %@ uses the old or the new login: it did not answer." = "Nicht bekannt, ob %@ die alte oder die neue Anmeldung verwendet: Das Ger\u00e4t hat nicht geantwortet.";
 "Keep both logins at the broker for now. When the device is reachable again, press Test Only: minitunnel then asks the device which login it has and puts this computer's record right." = "Vorerst beide Anmeldungen am Broker behalten. Sobald das Ger\u00e4t wieder erreichbar ist, Nur testen dr\u00fccken: minitunnel fragt das Ger\u00e4t dann, welche Anmeldung es hat, und berichtigt den Vermerk dieses Computers.";
+
+/* Schedule entries that play the radio or turn off */
+"Action:" = "Aktion:";
+"For:" = "Dauer:";
+"minutes, then the device turns off" = "Minuten, danach schaltet das Gerät aus";
+"Like the power button on its screen." = "Wie die Ein/Aus-Taste auf dem Bildschirm.";
+"Radio for a while" = "Radio für eine Zeit";
+"%@ (no longer on the device's radio)" = "%@ (nicht mehr im Radio des Geräts)";
+"No stations on this device's radio" = "Keine Sender im Radio dieses Geräts";
+"How long the radio plays is a whole number of minutes." = "Die Dauer des Radios ist eine ganze Zahl von Minuten.";
+"New Schedule Entry" = "Neuer Zeitplan-Eintrag";
+"Schedule Entry" = "Zeitplan-Eintrag";
+"Action" = "Aktion";
+"\"%@\" will no longer do this by itself. To pause it only, switch it off in the list." = "\"%@\" macht das dann nicht mehr von selbst. Zum Pausieren genügt es, den Eintrag in der Liste auszuschalten.";
+"%@ (this app cannot edit it)" = "%@ (in dieser App nicht änderbar)";
+"no station" = "kein Sender";
+"Radio: %@ for 1 minute, then off" = "Radio: %@ für 1 Minute, dann aus";
+"Radio: %@ for %d minutes, then off" = "Radio: %@ für %d Minuten, dann aus";
+"This app does not know what this entry does and cannot change it." = "Diese App weiß nicht, was dieser Eintrag tut, und kann ihn nicht ändern.";
+"Choose a station." = "Bitte einen Sender wählen.";
+"The radio plays for 1 to %d minutes." = "Das Radio spielt 1 bis %d Minuten.";

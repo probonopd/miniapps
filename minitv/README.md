@@ -243,7 +243,7 @@ object with any of them: all values are checked first, and nothing changes if on
 | `header_number` | on/off | off | the channel number in front of the name |
 | `clock` | on/off | off | the time (HH:mm) at the top right, permanently |
 | `guide` | on/off | the playlist header (`guide="off"`) | the channel list and the programme texts |
-| `schedule` | JSON array | empty | scheduled messages, see below |
+| `schedule` | JSON array | empty | scheduled messages, radio and off, see below |
 | `jitsi_room` | room name (letters, digits, `-` `_` `.`, 64 at most) or empty | empty | the family's video call room, joined with the green key; empty: the key does nothing |
 | `jitsi_max_minutes` | 0 to 1440 | 120 | a video call ends by itself after this long; 0: never |
 | `speech` | on/off | on | spoken text at all (see "Speech") |
@@ -272,6 +272,24 @@ keys of a message (see "Messages"): `mode`, `show_seconds`, `repeat`, `pause`, a
 entries. They are checked at every full minute by the MQTT service, also when the TV is not running (see "Messages"),
 in the time zone of the device. Get:
 `config` (key `schedule`); set: `set/schedule` (the array) or `set/config`.
+
+Schedule actions: an entry with `"action"` does something else at its times (same `id`, `from`, `to`, `every`,
+`enabled`), and has no `text`:
+
+- `{"id":"wecken","action":"radio","station":"s1234","station_name":"One FM","minutes":30,"from":"07:00","to":"07:01","every":1440}`
+  plays that station of `radio/stations` (id or name; `station_name` is only kept for editors) and turns the TV off
+  after `minutes` (1 to 1440), as `cmd/off` does
+- `{"id":"nacht","action":"off","from":"22:30","to":"22:31","every":1440}` turns the TV off as `cmd/off` does
+- The end of a radio entry is kept with its time of day and survives a restart of the app and a reboot; an end that
+  passed meanwhile is carried out at the next start. State `radio_until` tells it (ISO time, else empty)
+- Only what the schedule started is stopped: after another station or a TV channel was chosen, or the TV was turned
+  off, nothing is stopped at the end, also when the same station is chosen again later. A station someone already
+  listens to is not taken over
+- Of several radio/off entries in one minute the last of the list runs; a later radio entry replaces a running one
+  (its end counts). Nothing switches during a video call
+- What came of a run is answered on `result` with `command` `schedule/<id>` (the end of a radio entry: `schedule`)
+- The retained `status` lists them as `"schedule_actions":["radio","off"]`. A minitv without this refuses a list that
+  contains such an entry (`text 1 to 500 characters`) and keeps the list it had
 
 ## Messages
 

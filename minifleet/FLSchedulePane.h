@@ -8,7 +8,8 @@
 @class FLScheduleEntryPanel;
 
 /**
- * The messages a TV brings up by itself every day (the "schedule" of its settings): which there are, when
+ * What a TV does by itself every day (the "schedule" of its settings; messages it brings up, and for a
+ * device that can, the radio for some minutes or turning off): which entries there are, when
  * each runs next, and the ways to add, change, switch off and remove one. The device keeps the list and
  * runs it; every change here is sent as the whole list, made from the list the device has at that moment.
  */

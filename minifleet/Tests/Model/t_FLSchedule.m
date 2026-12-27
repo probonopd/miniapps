@@ -238,6 +238,105 @@ int main(void)
     PASS([tv resultOfCommand: @"set/volume" after: before] == nil, "nor is the answer to another command");
   }
 
+  /* --- what an entry does: a message, the radio for some minutes, turning off --- */
+  e = Entry(@"{\"id\":\"a\",\"text\":\"Drink\",\"from\":\"11:00\",\"to\":\"11:01\",\"every\":60}");
+  PASS_EQUAL([e action], FLScheduleActionMessage, "an entry that names no action is a message");
+  PASS([e isMessage] && [e hasKnownAction], "which this app knows");
+  PASS_EQUAL([e whatSummary], @"Drink", "a message is told by its text");
+
+  e = Entry(@"{\"id\":\"w\",\"action\":\"radio\",\"station\":\"s1001\",\"station_name\":\"One FM\",\"minutes\":30,"
+            @"\"from\":\"07:00\",\"to\":\"07:01\",\"every\":1440}");
+  PASS_EQUAL([e action], FLScheduleActionRadio, "a radio entry");
+  PASS(![e isMessage] && [e hasKnownAction], "is no message, and known");
+  PASS_EQUAL([e stationID], @"s1001", "its station");
+  PASS_EQUAL([e stationName], @"One FM", "the station's name");
+  PASS([e minutes] == 30, "its minutes");
+  PASS_EQUAL([e whatSummary], @"Radio: One FM for 30 minutes, then off", "a radio entry in a few words");
+  PASS_EQUAL([e whenSummary], @"Every day at 07:00", "it runs like any entry");
+  PASS([e validationProblem] == nil, "the device takes it without a text");
+  [e setMinutes: 1];
+  PASS_EQUAL([e whatSummary], @"Radio: One FM for 1 minute, then off", "one minute is not minutes");
+  [e setMinutes: 0];
+  PASS_EQUAL([e validationProblem], @"The radio plays for 1 to 1440 minutes.", "no minutes are refused");
+  [e setMinutes: 1441];
+  PASS([e validationProblem] != nil, "more than a day as well");
+  e = Entry(@"{\"action\":\"radio\",\"minutes\":30,\"from\":\"07:00\",\"to\":\"07:01\",\"every\":1440}");
+  PASS_EQUAL([e validationProblem], @"Choose a station.", "a radio entry needs its station");
+  PASS_EQUAL([e whatSummary], @"Radio: no station for 30 minutes, then off", "and says so in the list");
+  e = Entry(@"{\"action\":\"radio\",\"station\":\"s7\",\"minutes\":5,\"from\":\"07:00\",\"to\":\"07:01\",\"every\":1440}");
+  PASS_EQUAL([e stationName], @"s7", "a station without a name is told by its id");
+
+  e = Entry(@"{\"id\":\"n\",\"action\":\"off\",\"from\":\"22:00\",\"to\":\"22:01\",\"every\":1440}");
+  PASS_EQUAL([e action], FLScheduleActionOff, "an entry that turns off");
+  PASS_EQUAL([e whatSummary], @"Turn off", "in a few words");
+  PASS([e validationProblem] == nil, "needs nothing but its time");
+  d = [NSDictionary dictionaryWithObjectsAndKeys: @"off", @"action", @"25:00", @"from", @"22:01", @"to",
+                    [NSNumber numberWithInt: 60], @"every", nil];
+  PASS([[FLScheduleEntry entryWithDictionary: d] validationProblem] != nil, "but that has to be a time");
+
+  e = Entry(@"{\"id\":\"v\",\"action\":\"volume\",\"level\":3,\"from\":\"22:00\",\"to\":\"22:01\",\"every\":1440}");
+  PASS(![e hasKnownAction] && ![e isMessage], "an action of a newer device is not known");
+  PASS_EQUAL([e whatSummary], @"volume (this app cannot edit it)", "and shown by its name");
+  PASS([e validationProblem] != nil, "it cannot be saved from here");
+  [e setEnabled: NO];
+  PASS_EQUAL([[e dictionary] objectForKey: @"level"], [NSNumber numberWithInt: 3], "but switched off with all it says");
+
+  /* An older device shows every entry that has a text as a message: none may stay on an action. */
+  e = Entry(@"{\"id\":\"a\",\"text\":\"Drink\",\"mode\":\"speech\",\"repeat\":2,\"from\":\"11:00\",\"to\":\"11:01\",\"every\":60,\"x\":1}");
+  [e setAction: FLScheduleActionRadio];
+  [e setStationID: @"s1002" name: @"Radio Two"];
+  [e setMinutes: 20];
+  d = [e dictionary];
+  PASS([d objectForKey: @"text"] == nil && [d objectForKey: @"mode"] == nil && [d objectForKey: @"repeat"] == nil,
+       "an entry made a radio entry loses the message and how it was presented");
+  PASS([[d objectForKey: @"action"] isEqual: @"radio"] && [[d objectForKey: @"station"] isEqual: @"s1002"]
+       && [[d objectForKey: @"station_name"] isEqual: @"Radio Two"] && [[d objectForKey: @"minutes"] isEqual: [NSNumber numberWithInt: 20]],
+       "and says the station and the minutes as the device reads them");
+  PASS([[d objectForKey: @"id"] isEqual: @"a"] && [[d objectForKey: @"from"] isEqual: @"11:00"] && [d objectForKey: @"x"] != nil,
+       "its id, its times and what this app does not know stay");
+  [e setAction: FLScheduleActionOff];
+  d = [e dictionary];
+  PASS([[d objectForKey: @"action"] isEqual: @"off"] && [d objectForKey: @"station"] == nil && [d objectForKey: @"station_name"] == nil
+       && [d objectForKey: @"minutes"] == nil, "made an off entry it loses the station and the minutes");
+  [e setAction: FLScheduleActionMessage];
+  [e setText: @"Hello"];
+  d = [e dictionary];
+  PASS([d objectForKey: @"action"] == nil && [[d objectForKey: @"text"] isEqual: @"Hello"],
+       "a message names no action, so that every device takes it");
+  PASS([e validationProblem] == nil, "and is a message again");
+
+  /* --- ids of entries that have no text --- */
+  list = JSON(@"[{\"id\":\"off\",\"action\":\"off\",\"from\":\"22:00\",\"to\":\"22:01\",\"every\":1440}]");
+  e = Entry(@"{\"action\":\"off\",\"from\":\"23:00\",\"to\":\"23:01\",\"every\":1440}");
+  changed = [FLSchedule array: list byAddingEntry: e after: nil problem: &problem];
+  PASS_EQUAL([[changed objectAtIndex: 1] objectForKey: @"id"], @"off-2", "an off entry gets an id of its own");
+  e = Entry(@"{\"action\":\"radio\",\"station\":\"s1001\",\"station_name\":\"One FM\",\"minutes\":30,\"from\":\"07:00\",\"to\":\"07:01\",\"every\":1440}");
+  changed = [FLSchedule array: list byAddingEntry: e after: nil problem: &problem];
+  PASS_EQUAL([[changed objectAtIndex: 1] objectForKey: @"id"], @"radio-one-fm", "a radio entry is named after its station");
+  PASS([[changed objectAtIndex: 1] objectForKey: @"text"] == nil, "and gets no text by being added");
+
+  /* --- what a device can do --- */
+  {
+    FLFleet *fleet = AUTORELEASE([FLFleet new]);
+    FLDevice *tv;
+
+    Feed(fleet, @"tv/old/status", @"{\"state\":\"online\",\"off\":true}");
+    tv = [fleet deviceWithTopic: @"tv/old"];
+    PASS([[tv scheduleActions] count] == 0, "a device that tells no schedule actions has none");
+    PASS(![tv supportsScheduleAction: FLScheduleActionRadio] && ![tv supportsScheduleAction: FLScheduleActionOff],
+         "so neither the radio nor turning off is offered for it");
+    PASS([tv supportsScheduleAction: FLScheduleActionMessage], "messages every device with a schedule runs");
+    Feed(fleet, @"tv/new/status", @"{\"state\":\"online\",\"off\":true,\"schedule_actions\":[\"radio\",\"off\",7]}");
+    tv = [fleet deviceWithTopic: @"tv/new"];
+    PASS([tv supportsScheduleAction: FLScheduleActionRadio] && [tv supportsScheduleAction: FLScheduleActionOff],
+         "a device offers what its status lists");
+    PASS([[tv scheduleActions] count] == 2, "and nothing that is no name");
+    Feed(fleet, @"tv/part/status", @"{\"state\":\"online\",\"schedule_actions\":[\"off\"]}");
+    tv = [fleet deviceWithTopic: @"tv/part"];
+    PASS(![tv supportsScheduleAction: FLScheduleActionRadio] && [tv supportsScheduleAction: FLScheduleActionOff],
+         "each action by itself");
+  }
+
   [pool release];
   return 0;
 }

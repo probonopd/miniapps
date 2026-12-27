@@ -10,6 +10,11 @@
 const NSUInteger FLScheduleMaxEntries = 20;
 const NSUInteger FLScheduleMaxTextLength = 500;
 const int FLScheduleMaxEvery = 1440;
+const int FLScheduleMaxMinutes = 1440;
+
+NSString * const FLScheduleActionMessage = @"message";
+NSString * const FLScheduleActionRadio = @"radio";
+NSString * const FLScheduleActionOff = @"off";
 
 static const int FLMinutesOfDay = 1440;
 
@@ -112,6 +117,100 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
 - (void)setText: (NSString *)text
 {
   [_values setObject: text forKey: @"text"];
+}
+
+- (NSString *)action
+{
+  id action = [_values objectForKey: @"action"];
+
+  if (action == nil)
+    {
+      return FLScheduleActionMessage;
+    }
+  /* Something that is no name is no action this app knows; it is shown as what it says. */
+  return [action isKindOfClass: [NSString class]] ? action : [action description];
+}
+
+- (void)setAction: (NSString *)action
+{
+  if ([action isEqualToString: [self action]])
+    {
+      return;
+    }
+  [_values removeObjectsForKeys: [NSArray arrayWithObjects: @"action", @"text", @"mode", @"show_seconds", @"repeat",
+                                          @"pause", @"speak", @"station", @"station_name", @"minutes", nil]];
+  if ([action isEqualToString: FLScheduleActionMessage])
+    {
+      [_values setObject: @"" forKey: @"text"];
+    }
+  else
+    {
+      [_values setObject: action forKey: @"action"];
+    }
+}
+
+- (BOOL)isMessage
+{
+  return [[self action] isEqualToString: FLScheduleActionMessage];
+}
+
+- (BOOL)hasKnownAction
+{
+  return [self isMessage] || [[self action] isEqualToString: FLScheduleActionRadio]
+    || [[self action] isEqualToString: FLScheduleActionOff];
+}
+
+- (NSString *)stationID
+{
+  return [[self stringForKey: @"station"] length] > 0 ? [self stringForKey: @"station"] : (NSString *)nil;
+}
+
+- (NSString *)stationName
+{
+  return [[self stringForKey: @"station_name"] length] > 0 ? [self stringForKey: @"station_name"] : [self stationID];
+}
+
+- (void)setStationID: (NSString *)identifier name: (NSString *)name
+{
+  [_values setObject: identifier forKey: @"station"];
+  [_values setObject: name forKey: @"station_name"];
+}
+
+- (int)minutes
+{
+  id minutes = [_values objectForKey: @"minutes"];
+
+  return [minutes isKindOfClass: [NSNumber class]] ? [minutes intValue] : 0;
+}
+
+- (void)setMinutes: (int)minutes
+{
+  [_values setObject: [NSNumber numberWithInt: minutes] forKey: @"minutes"];
+}
+
+- (NSString *)whatSummary
+{
+  NSString *action = [self action];
+  NSString *station;
+
+  if ([self isMessage])
+    {
+      return [self text];
+    }
+  if ([action isEqualToString: FLScheduleActionOff])
+    {
+      return _(@"Turn off");
+    }
+  if (![action isEqualToString: FLScheduleActionRadio])
+    {
+      return [NSString stringWithFormat: _(@"%@ (this app cannot edit it)"), action];
+    }
+  station = [self stationName] != nil ? [self stationName] : (NSString *)_(@"no station");
+  if ([self minutes] == 1)
+    {
+      return [NSString stringWithFormat: _(@"Radio: %@ for 1 minute, then off"), station];
+    }
+  return [NSString stringWithFormat: _(@"Radio: %@ for %d minutes, then off"), station, [self minutes]];
 }
 
 - (BOOL)isEnabled
@@ -323,10 +422,30 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
                    [FLScheduleEntry timeTextOfMinute: [[runs lastObject] intValue]], interval];
 }
 
-- (NSString *)validationProblem
+/* nil when what belongs to the entry's action is as the device takes it. */
+- (NSString *)actionProblem
 {
   NSString *text = [[self text] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
 
+  if (![self hasKnownAction])
+    {
+      return _(@"This app does not know what this entry does and cannot change it.");
+    }
+  if ([[self action] isEqualToString: FLScheduleActionRadio])
+    {
+      if ([self stationID] == nil)
+        {
+          return _(@"Choose a station.");
+        }
+      if ([self minutes] < 1 || [self minutes] > FLScheduleMaxMinutes)
+        {
+          return [NSString stringWithFormat: _(@"The radio plays for 1 to %d minutes."), FLScheduleMaxMinutes];
+        }
+    }
+  if (![self isMessage])
+    {
+      return nil;
+    }
   if ([text length] == 0)
     {
       return _(@"Type the message.");
@@ -334,6 +453,17 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
   if ([[self text] length] > FLScheduleMaxTextLength)
     {
       return [NSString stringWithFormat: _(@"A scheduled message has %d characters at most."), (int)FLScheduleMaxTextLength];
+    }
+  return nil;
+}
+
+- (NSString *)validationProblem
+{
+  NSString *problem = [self actionProblem];
+
+  if (problem != nil)
+    {
+      return problem;
     }
   if ([self fromMinute] < 0 || [self lastMinute] < 0)
     {
@@ -343,7 +473,7 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
     {
       return [NSString stringWithFormat: _(@"The interval is 1 to %d minutes."), FLScheduleMaxEvery];
     }
-  return [[FLMessageOptions optionsWithDictionary: _values] validationProblem];
+  return [self isMessage] ? [[FLMessageOptions optionsWithDictionary: _values] validationProblem] : (NSString *)nil;
 }
 
 @end
@@ -424,6 +554,20 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
   return identifier;
 }
 
+/* What the id of a new entry is made from: an entry that is no message has no text of its own. */
++ (NSString *)namingTextOfEntry: (FLScheduleEntry *)entry
+{
+  if ([entry isMessage])
+    {
+      return [entry text];
+    }
+  if ([[entry action] isEqualToString: FLScheduleActionRadio] && [entry stationName] != nil)
+    {
+      return [@"radio " stringByAppendingString: [entry stationName]];
+    }
+  return [entry action];
+}
+
 /* Where the entry is now: by its id, which stays when the entry changes, else by everything it says. */
 + (NSUInteger)indexOfEntry: (NSDictionary *)original inArray: (NSArray *)array
 {
@@ -461,7 +605,7 @@ FLScheduleSetProblem(NSString **problem, NSString *text)
                                               (int)FLScheduleMaxEntries]);
       return nil;
     }
-  [added setIdentifier: [self identifierForText: [entry text] inArray: array]];
+  [added setIdentifier: [self identifierForText: [self namingTextOfEntry: entry] inArray: array]];
   [changed insertObject: [added dictionary] atIndex: index == NSNotFound ? [array count] : index + 1];
   return changed;
 }

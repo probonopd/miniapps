@@ -198,7 +198,10 @@ public class MqttService extends Service {
 		stationId = newId;
 		station = newName;
 		MqttService s = instance;
-		if (s != null) s.scheduleState();
+		if (s != null) {
+			s.radioRun.playing(playingStation());
+			s.scheduleState();
+		}
 	}
 
 	/** Called when the TV enters standby ("Ausschalten") or leaves it (state "power": on/standby). */
@@ -208,7 +211,17 @@ public class MqttService extends Service {
 		}
 		standby = inStandby;
 		MqttService s = instance;
-		if (s != null) s.scheduleState();
+		if (s != null) {
+			// Whoever turned it off: what a scheduled radio would stop at its end has stopped.
+			if (inStandby) {
+				s.radioRun.turnedOff();
+			}
+			// Turned on, the TV goes on with what it had last; no station change tells when that is the same station.
+			else {
+				s.radioRun.playing(playingStation());
+			}
+			s.scheduleState();
+		}
 	}
 
 	/** Called when a video call opens (with its room) or ends (null). */
@@ -294,6 +307,9 @@ public class MqttService extends Service {
 				onMessage(topic, payload, retained);
 			}
 		}, offline("connection lost (crash, power loss or network)", false));
+		radioRun = loadRadioRun();
+		// The radio may have been playing before this service was there to be told.
+		radioRun.playing(playingStation());
 		instance = this;
 		atv = new Atv(this);
 		checkSchedule();
@@ -521,7 +537,9 @@ public class MqttService extends Service {
 			return new JSONObject().put("state", "online").put("since", since).put("previous_stop", previousStop)
 					.put("url", cfg.url).put("shell", cfg.shell).put("jitsi", cfg.jitsi).put("speech", cfg.speech)
 					// cmd/off and cmd/on are understood (apps that steer the device show their buttons by this).
-					.put("off", true).toString();
+					.put("off", true)
+					// What a schedule entry can do besides a message (apps offer only these).
+					.put("schedule_actions", new JSONArray().put(Schedule.RADIO).put(Schedule.OFF)).toString();
 		} catch (JSONException e) {
 			return "{\"state\":\"online\"}";
 		}
@@ -561,6 +579,8 @@ public class MqttService extends Service {
 			String reportedScreen = standby ? "standby" : screen;
 			JSONObject o = new JSONObject().put("channel", reportedChannel).put("picture", reportedPicture).put("screen", reportedScreen).put("message", messageOn).put("message_mode", messageMode).put("stream_error", streamError)
 					.put("station", standby ? "" : station).put("station_id", standby ? "" : stationId)
+					// When the schedule will stop the radio it started: ISO time, "" while it has nothing to stop.
+					.put("radio_until", radioRun.active() ? iso(radioRun.until()) : "")
 					.put("call", !callRoom.isEmpty()).put("room", callRoom).put("speaking", Speech.speaking()).put("power", standby ? "standby" : "on").put("tv", MainActivity.running && !standby)
 					.put("display", interactive() ? "on" : "off")
 					.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
@@ -674,14 +694,7 @@ public class MqttService extends Service {
 				break;
 			}
 			case "cmd/off":
-				// What the red power button on the screen does: the program stops and the display darkens.
-				if (MainActivity.running) {
-					send(new Intent().putExtra("power_off", true));
-					result(command, true, "off");
-				} else {
-					// Starting the TV to turn it off would light the screen for nothing.
-					result(command, true, "the TV is not running");
-				}
+				result(command, true, powerOff());
 				break;
 			case "cmd/on":
 				// Any start of the TV turns it on again; this one asks for nothing else.
@@ -1030,13 +1043,59 @@ public class MqttService extends Service {
 	}
 
 	private final Handler clock = new Handler(Looper.getMainLooper());
-	// Which scheduled message was shown in which minute (UTC minutes since 1970), so that a minute fires it once.
+	// Which schedule entry ran in which minute (UTC minutes since 1970), so that a minute runs it once.
 	private final java.util.Map<String, Long> scheduleFired = new java.util.HashMap<>();
+	// The station the schedule started and will stop; used on the main thread, read for the state on the worker.
+	private RadioRun radioRun;
+
+	/** What the red power button on the screen does: the program stops and the display darkens. Returns what was done. */
+	private String powerOff() {
+		// Starting the TV to turn it off would light the screen for nothing.
+		if (!MainActivity.running) {
+			return "the TV is not running";
+		}
+		send(new Intent().putExtra("power_off", true));
+		return "off";
+	}
+
+	/** The id of the station that plays now, "" when none does. The last station is still known while the TV is off or away. */
+	private static String playingStation() {
+		return MainActivity.running && !standby ? stationId : "";
+	}
+
+	private RadioRun loadRadioRun() {
+		RadioRun.Store store = new RadioRun.Store() {
+			@Override
+			public String load() {
+				return prefs.getString("radio_run", null);
+			}
+
+			@Override
+			public void save(String run) {
+				// Written at once: the end of the run has to be known after a power loss too.
+				if (run == null) {
+					prefs.edit().remove("radio_run").commit();
+				} else {
+					prefs.edit().putString("radio_run", run).commit();
+				}
+			}
+		};
+		try {
+			return new RadioRun(store);
+		} catch (IllegalStateException e) {
+			// A run that cannot be read cannot be ended: said aloud, and not met again at every start.
+			error("schedule", e.getMessage(), "schedule-run");
+			store.save(null);
+			return new RadioRun(store);
+		}
+	}
 
 	/**
-	 * Scheduled messages (Settings.schedule): inside the window from..to (it may cross midnight; from = to is the whole
-	 * day) the message comes up at the start and then every "every" minutes, like any pushed message. Checked every full
-	 * minute here and not in the TV, so that a reminder comes also when the TV is not running (MessageActivity).
+	 * The schedule (Settings.schedule): inside the window from..to an entry runs at the start and then every "every"
+	 * minutes (Schedule.due). Checked every full minute here and not in the TV, so that a reminder comes also when the
+	 * TV is not running (MessageActivity). A message comes up like any pushed message; of the entries that switch
+	 * something (Schedule.RADIO, Schedule.OFF) only the last of a minute runs, and the end of a radio run only in a
+	 * minute without one: the TV takes these one after the other, and turning off would end the run just begun.
 	 */
 	private void checkSchedule() {
 		clock.removeCallbacks(scheduleTick);
@@ -1044,21 +1103,61 @@ public class MqttService extends Service {
 		java.util.Calendar now = java.util.Calendar.getInstance();
 		int minute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
 		long total = System.currentTimeMillis() / 60000;
+		JSONObject switching = null;
 		for (int i = 0; i < entries.length(); i++) {
 			JSONObject o = entries.optJSONObject(i);
 			if (o == null || !o.optBoolean("enabled", true)) continue;
-			int from = Settings.minutes(o.optString("from", "")), to = Settings.minutes(o.optString("to", ""));
-			if (from < 0 || to < 0) continue;
-			boolean inside = from == to || (from < to ? minute >= from && minute < to : minute >= from || minute < to);
-			int since = (minute - from + 1440) % 1440;
 			String id = o.optString("id", "#" + i);
-			if (inside && since % Math.max(o.optInt("every", 1), 1) == 0 && !Long.valueOf(total).equals(scheduleFired.get(id))) {
-				scheduleFired.put(id, total);
+			if (!Schedule.due(Settings.minutes(o.optString("from", "")), Settings.minutes(o.optString("to", "")), o.optInt("every", 1), minute)
+					|| Long.valueOf(total).equals(scheduleFired.get(id))) {
+				continue;
+			}
+			scheduleFired.put(id, total);
+			if (Schedule.action(o).equals(Schedule.MESSAGE)) {
 				MessageActivity.deliver(this, new Intent().putExtra("message_json", o.toString()));
+			} else {
+				switching = o;
 			}
 		}
+		if (switching != null) {
+			runScheduled(switching);
+		} else if (radioRun.finish(System.currentTimeMillis(), playingStation())) {
+			scheduled("schedule", true, "radio time over: " + powerOff());
+		}
+		scheduleState();
 		// Again at the next full minute.
 		clock.postDelayed(scheduleTick, 60000 - System.currentTimeMillis() % 60000 + 200);
+	}
+
+	/** A schedule entry that plays the radio or turns the TV off; what came of it is answered like a command's result. */
+	private void runScheduled(JSONObject o) {
+		String what = "schedule/" + o.optString("id"), action = Schedule.action(o);
+		if (!callRoom.isEmpty()) {
+			// Nobody wants the radio over a video call, or the call cut by the clock.
+			scheduled(what, false, "not during a call");
+		} else if (action.equals(Schedule.OFF)) {
+			scheduled(what, true, powerOff());
+		} else if (action.equals(Schedule.RADIO)) {
+			Radio.Item wanted = Radio.station(new Favorites(this).list(), o.optString("station"));
+			int minutes = o.optInt("minutes");
+			if (wanted == null) {
+				scheduled(what, false, "not one of radio/stations");
+			} else if (radioRun.begin(wanted.id, minutes, System.currentTimeMillis(), playingStation())) {
+				send(new Intent().putExtra("radio_station", wanted.id));
+				scheduled(what, true, wanted.name + " for " + minutes + " minutes");
+			} else {
+				scheduled(what, true, wanted.id.equals(radioRun.station()) ? wanted.name + " for " + minutes + " minutes more"
+						: wanted.name + " plays already and is left alone");
+			}
+		} else {
+			// Kept from a newer minitv: this one cannot do it.
+			scheduled(what, false, "unknown action " + action);
+		}
+	}
+
+	/** The schedule runs on the main thread, which must not wait for the broker. */
+	private void scheduled(String what, boolean ok, String text) {
+		worker.execute(() -> result(what, ok, text, "schedule"));
 	}
 
 	private final Runnable scheduleTick = this::checkSchedule;

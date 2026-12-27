@@ -274,7 +274,7 @@
 "The schedule could not be sent." = "The schedule could not be sent.";
 "The device refused it: %@" = "The device refused it: %@";
 "The device did not answer. Whether it took the change shows in the list and in Activity." = "The device did not answer. Whether it took the change shows in the list and in Activity.";
-"Schedule: %d messages" = "Schedule: %d messages";
+"Schedule: %d entries" = "Schedule: %d entries";
 "Remove \"%@\" from the schedule?" = "Remove \"%@\" from the schedule?";
 "\"%@\" will no longer bring this message up. To pause it only, switch it off in the list." = "\"%@\" will no longer bring this message up. To pause it only, switch it off in the list.";
 "Babyphone" = "Babyphone";
@@ -389,3 +389,24 @@
 "interrupted" = "interrupted";
 "Not known whether %@ uses the old or the new login: it did not answer." = "Not known whether %@ uses the old or the new login: it did not answer.";
 "Keep both logins at the broker for now. When the device is reachable again, press Test Only: minitunnel then asks the device which login it has and puts this computer's record right." = "Keep both logins at the broker for now. When the device is reachable again, press Test Only: minitunnel then asks the device which login it has and puts this computer's record right.";
+
+/* Schedule entries that play the radio or turn off */
+"Action:" = "Action:";
+"For:" = "For:";
+"minutes, then the device turns off" = "minutes, then the device turns off";
+"Like the power button on its screen." = "Like the power button on its screen.";
+"Radio for a while" = "Radio for a while";
+"%@ (no longer on the device's radio)" = "%@ (no longer on the device's radio)";
+"No stations on this device's radio" = "No stations on this device's radio";
+"How long the radio plays is a whole number of minutes." = "How long the radio plays is a whole number of minutes.";
+"New Schedule Entry" = "New Schedule Entry";
+"Schedule Entry" = "Schedule Entry";
+"Action" = "Action";
+"\"%@\" will no longer do this by itself. To pause it only, switch it off in the list." = "\"%@\" will no longer do this by itself. To pause it only, switch it off in the list.";
+"%@ (this app cannot edit it)" = "%@ (this app cannot edit it)";
+"no station" = "no station";
+"Radio: %@ for 1 minute, then off" = "Radio: %@ for 1 minute, then off";
+"Radio: %@ for %d minutes, then off" = "Radio: %@ for %d minutes, then off";
+"This app does not know what this entry does and cannot change it." = "This app does not know what this entry does and cannot change it.";
+"Choose a station." = "Choose a station.";
+"The radio plays for 1 to %d minutes." = "The radio plays for 1 to %d minutes.";
