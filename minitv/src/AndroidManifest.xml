@@ -65,6 +65,11 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <provider
+            android:name=".AdbKeyProvider"
+            android:authorities="org.minitv.adbkey"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"
+            android:exported="true" />
         <service
             android:name=".MqttService"
             android:exported="false" />

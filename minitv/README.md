@@ -443,6 +443,17 @@ time, and big buttons only where there is somewhere to go.
   type `radio` (codes `radio-no-sound`, `radio-stream`, `radio-list`, `radio-page`, ...), never as TV errors
   (`stream`, `no-picture`, `no-internet`). Logos are kept in the app's cache (`radio-logos`, least recently used out above 50 MB).
 
+## Power and volume of an Android TV
+
+Over MQTT the app can work the TV's own power and volume through the device's `adbd`. That needs Wireless
+debugging on and an adb key that the TV has been told to trust. The key is not part of the app, which anyone can
+download. Write it once from a computer that can reach the TV with adb; updates of the app keep it, uninstalling
+removes it:
+
+```
+adb shell content write --uri content://org.minitv.adbkey/adb-key < KEYFILE
+```
+
 ## Power button and the display
 
 A big red button with the power symbol and "AUS" ("OFF" in other languages) is at the top right on the radio, with

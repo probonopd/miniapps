@@ -40,14 +40,6 @@ mkdir "$b/model/assets"
 mv "$b"/model/vosk-model-small-de-* "$b/model/assets/model"
 mkdir "$b/model/assets/fonts"
 unzip -j -q "$lib"/freefont-ttf-*.zip "*/FreeSansBold.ttf" -d "$b/model/assets/fonts"
-# The dedicated adb key, paired with the TV once, that lets minitv drive power and volume through local adbd. It is
-# kept out of the tree; pass its path in MINITV_ADB_KEY. A build without it simply ships no power/volume-over-adb.
-if [ -n "${MINITV_ADB_KEY:-}" ] && [ -f "$MINITV_ADB_KEY" ]; then
-	cp "$MINITV_ADB_KEY" "$b/model/assets/adb-key"
-else
-	echo "note: MINITV_ADB_KEY not set or missing; building without the adb key (no power/volume over adb)" >&2
-fi
-
 # Java -> classes -> dex, then manifest and resources, dex, native libraries and the speech model into the APK
 apk_compile "$b" "$stubs" 21 "${cp_all%:}" "$(ls "$b"/jars/*.jar | tr '\n' ' ')" "$here"/java/org/minitv/*.java
 # 27 like minitunnel, whose gateway carries the MQTT (common/apk.sh).

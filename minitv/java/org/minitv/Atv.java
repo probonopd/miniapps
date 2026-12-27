@@ -8,10 +8,8 @@ package org.minitv;
 import android.content.Context;
 import android.util.Log;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -21,7 +19,8 @@ import java.nio.charset.StandardCharsets;
  * Android TV Remote service refuses a connection from the same device, so going through local adbd is the only
  * on-device route to every power mode.
  *
- * A dedicated adb key, paired with this TV once and shipped in the app, authenticates. The wireless-debugging
+ * A dedicated adb key, paired with this TV once and written to the app from a computer
+ * (see {@link AdbKeyProvider}), authenticates. The wireless-debugging
  * port changes over time, so it is found over mDNS each time it is needed. Wireless debugging must be on; the
  * minitunnel gateway turns it on for its tunnels.
  */
@@ -41,10 +40,9 @@ final class Atv {
 		ctx = context.getApplicationContext();
 		program = new File(context.getApplicationInfo().nativeLibraryDir, "libminitunnel.so");
 		key = new File(context.getFilesDir(), "adb-key");
-		extractKey();
 	}
 
-	/** Whether the bundled adb key is present; without it, nothing here works. */
+	/** Whether the adb key has been written; without it, nothing here works. */
 	boolean available() {
 		return key.isFile();
 	}
@@ -57,7 +55,7 @@ final class Atv {
 	/** Runs one shell command on the device as the shell user through local adbd; returns its output. */
 	synchronized String shell(String cmd) throws IOException {
 		if (!available()) {
-			throw new IOException("the adb key is not bundled");
+			throw new IOException("no adb key has been written to this app");
 		}
 		try {
 			return run(cmd, port());
@@ -114,22 +112,6 @@ final class Atv {
 			throw new IOException(err.isEmpty() ? "adb command failed" : err);
 		}
 		return out;
-	}
-
-	// The key ships as an asset and is copied to private storage once, where the helper can read it as a file.
-	private void extractKey() {
-		if (key.isFile()) {
-			return;
-		}
-		try (InputStream in = ctx.getAssets().open("adb-key"); OutputStream out = new FileOutputStream(key)) {
-			byte[] buf = new byte[4096];
-			for (int n; (n = in.read(buf)) > 0;) {
-				out.write(buf, 0, n);
-			}
-		} catch (IOException e) {
-			// No key bundled (for example a CI build without the secret): power and volume over adb stay off.
-			Log.w(TAG, "no bundled adb key: " + e);
-		}
 	}
 
 	// Process.waitFor(timeout) needs Android 8; a watchdog thread works on the older devices too.
