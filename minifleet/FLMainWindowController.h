@@ -59,7 +59,6 @@
 - (void)screenOn: (id)sender;
 - (void)screenOff: (id)sender;
 - (void)standby: (id)sender;
-- (void)wake: (id)sender;
 /* A call from this computer to the selected device (FLCall). */
 - (void)startBabyphone: (id)sender;
 - (void)startCall: (id)sender;

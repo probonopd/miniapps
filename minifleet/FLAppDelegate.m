@@ -82,7 +82,6 @@
   [self addItem: _(@"Set Up Calls...") action: @selector(showCallSetup:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];
   [self addItem: _(@"Standby") action: @selector(standby:) key: @"" to: menu];
-  [self addItem: _(@"Wake") action: @selector(wake:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];
   [self addItem: _(@"Change MQTT Login...") action: @selector(showLoginChange:) key: @"" to: menu];
   [menu addItem: [NSMenuItem separatorItem]];

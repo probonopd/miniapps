@@ -397,7 +397,7 @@ FLLooksLikeAddress(NSString *text)
 
 + (NSArray *)powerActions
 {
-  return [NSArray arrayWithObjects: @"standby", @"wake", @"deep-standby", @"power-off", @"reboot", nil];
+  return [NSArray arrayWithObjects: @"standby", @"deep-standby", @"power-off", @"reboot", nil];
 }
 
 + (FLCommand *)power: (NSString *)action device: (FLDevice *)device problem: (NSString **)problem

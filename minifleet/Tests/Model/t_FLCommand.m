@@ -121,8 +121,8 @@ main(void)
   PASS([FLCommand setPlaylist: @"\n" device: d problem: &problem] == nil, "an empty playlist is refused");
 
   {
-    NSArray *want = [NSArray arrayWithObjects: @"standby", @"wake", @"deep-standby", @"power-off", @"reboot", nil];
-    PASS_EQUAL([FLCommand powerActions], want, "the power actions are the five the TV topics name");
+    NSArray *want = [NSArray arrayWithObjects: @"standby", @"deep-standby", @"power-off", @"reboot", nil];
+    PASS_EQUAL([FLCommand powerActions], want, "the power actions are the four the TV topics name");
     for (i = 0; i < [want count]; i++)
       {
         NSString *action = [want objectAtIndex: i];
