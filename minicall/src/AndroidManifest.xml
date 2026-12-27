@@ -40,6 +40,9 @@
             android:launchMode="singleTask" android:excludeFromRecents="true"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>
+        <!-- Shows nothing: see ForegroundActivity. -->
+        <activity android:name=".ForegroundActivity" android:exported="false" android:taskAffinity=""
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <service android:name=".CallService" android:exported="false"/>
         <receiver android:name=".CallReceiver" android:exported="true"
             android:permission="org.minicall.permission.CALL">

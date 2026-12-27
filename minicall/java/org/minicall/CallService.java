@@ -43,6 +43,11 @@ public final class CallService extends Service {
 	private static final String TAG = "minicall";
 	static final String ACTION_CALL = "org.minicall.action.CALL";
 	static final String ACTION_HANGUP = "org.minicall.action.HANGUP";
+	/** Sent by a screen of this app while it is in front, see ForegroundActivity. */
+	static final String ACTION_FOREGROUND = "org.minicall.action.FOREGROUND";
+	private static final int FOREGROUND_MS = 10000;
+	// What waits for camera and microphone access.
+	private Runnable whenForeground;
 	static final String EXTRA_TO = "to";
 	// Seen by the wake word service (echowake), which then gives up the microphone for the call.
 	private static final File IN_CALL = new File("/sdcard/minicall/in-call");
@@ -426,8 +431,32 @@ public final class CallService extends Service {
 		set(State.RINGING, "");
 		// The microphone too: the wake word service lets go of it while the in-call flag is set.
 		setInCall(true);
-		command("webrtc_answer", offer);
-		connecting();
+		withCameraAccess(() -> {
+			if (id.equals(webId) && state == State.RINGING) {
+				command("webrtc_answer", offer);
+				connecting();
+			}
+		});
+		main.postDelayed(() -> {
+			if (whenForeground != null && id.equals(webId)) {
+				Log.e(TAG, "babyphone: no access to camera and microphone, the helper screen did not open");
+				whenForeground = null;
+				signaling.refuse(id, "not accepted");
+				ended();
+			}
+		}, FOREGROUND_MS);
+	}
+
+	/** Runs then once this service may use camera and microphone. */
+	private void withCameraAccess(Runnable then) {
+		// Without "display over other apps" Android drops an activity start from the background.
+		if (Build.VERSION.SDK_INT < 30 || !android.provider.Settings.canDrawOverlays(this)) {
+			then.run();
+			return;
+		}
+		whenForeground = then;
+		startActivity(new Intent(this, ForegroundActivity.class)
+				.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
 	}
 
 	@Override
@@ -436,6 +465,12 @@ public final class CallService extends Service {
 			call(intent.getStringExtra(EXTRA_TO));
 		} else if (intent != null && ACTION_HANGUP.equals(intent.getAction())) {
 			hangup();
+		} else if (intent != null && ACTION_FOREGROUND.equals(intent.getAction())) {
+			// Every startForegroundService() must be answered, and this call renews what the service may use.
+			startForeground(1, notification());
+			Runnable waiting = whenForeground;
+			whenForeground = null;
+			if (waiting != null) waiting.run();
 		}
 		return START_STICKY;
 	}
