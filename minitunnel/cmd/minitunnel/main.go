@@ -54,6 +54,7 @@ On the PC:
   minitunnel NAME adb ARGS...                any adb command
   minitunnel NAME forward                    keep a tunnel open and print its adb address
   minitunnel NAME self-update BINARY         replace minitunnel on the device (rolls back if it fails)
+  minitunnel NAME power-agent                serve a TV's power over MQTT (standby/wake/off/reboot; keep running)
 
 On the device (started by init, or as root by a Magisk module with --uid and --gids):
   minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
@@ -526,7 +527,7 @@ func deviceCmd(name string, args []string) error {
 		relay, args = true, args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("what to do: shell, run, install, push, pull, adb or forward (minitunnel help)")
+		return errors.New("what to do: shell, run, install, push, pull, adb, forward or power-agent (minitunnel help)")
 	}
 	d, err := client.LoadDevice(name)
 	if err != nil {
@@ -563,6 +564,14 @@ func deviceCmd(name string, args []string) error {
 			return fmt.Errorf("the command exited %d", code)
 		}
 		return nil
+	}
+	if args[0] == "power-agent" {
+		// Long-running: serves the TV's power commands over MQTT. It opens its own tunnel per command, so it must
+		// not set adb up here on a shared one.
+		if len(args) != 1 {
+			return errors.New("usage: minitunnel NAME power-agent (serves TV power over MQTT; keep it running)")
+		}
+		return powerAgent(ctx, k, d, relay)
 	}
 	t, err := connect(ctx, k, d, relay)
 	if err != nil {
