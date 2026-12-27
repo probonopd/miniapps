@@ -108,13 +108,18 @@ static int sock_connect(const char *name)
 	struct sockaddr_un sun;
 	size_t len = strlen(name);
 	int fd;
+	bool path;
 
 	if (len == 0 || len >= sizeof(sun.sun_path) - 1)
 		return -EINVAL;
 
+	/* A name that is a path is a socket file: a desktop program keeps it
+	 * in a directory only its user can enter (no abstract namespace
+	 * outside Linux). */
+	path = name[0] == '/';
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;
-	memcpy(sun.sun_path + 1, name, len);
+	memcpy(sun.sun_path + (path ? 0 : 1), name, len);
 
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0)
