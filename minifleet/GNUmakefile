@@ -86,8 +86,8 @@ call-signer:
 
 after-Fleet-all:: call-signer
 	$(ECHO_NOTHING)cp -f $(CALL_SIGNER) $(APP_NAME).app/Resources/minitunnel$(END_ECHO)
-	$(ECHO_NOTHING)if [ -x $(CALL_ENGINE) ]; then \
-	  cp -f $(CALL_ENGINE) $(APP_NAME).app/Resources/minicall-helper; \
+	$(ECHO_NOTHING)if [ -f $(CALL_ENGINE) ]; then \
+	  install -m 755 $(CALL_ENGINE) $(APP_NAME).app/Resources/minicall-helper; \
 	else \
 	  echo "No call engine at $(CALL_ENGINE): this Fleet will not call or watch devices (see README.md)."; \
 	  rm -f $(APP_NAME).app/Resources/minicall-helper; \

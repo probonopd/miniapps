@@ -57,7 +57,8 @@ Picture** in the call window switches that off, and Fleet remembers it.
   `minicall.conf` (or `/sdcard/minicall-add.conf`): `contact=NAME=mqtt:TOPIC` and `babyphone-key=NAME KEY`. Name and
   topic come from the host name (defaults `FLCallName`, `FLCallTopic` change them); the key is made at the first use
   and kept in `~/Library/ApplicationSupport/Fleet/call/babyphone.key`, for the user only.
-- Fleet runs minicall's own call engine (`../minicall/helper`, built with `helper/build.sh host`) as a child process
+- Fleet runs minicall's own call engine (`../minicall/helper`, built with `helper/build.sh host`, or
+  `minicall-helper-<version>-linux-amd64` from a release, given to the build as `CALL_ENGINE=<file>`) as a child process
   and signs babyphone requests with `minitunnel`; both are copied into the application when it is built. Sound goes
   through SDL2, the picture through FFmpeg's libraries (H.264, libx264 for the camera), the camera is
   `/dev/video0` (default `FLCallCamera`).
