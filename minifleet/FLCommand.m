@@ -380,7 +380,7 @@ FLLooksLikeAddress(NSString *text)
   if ([key isEqualToString: @"schedule"] && [value isKindOfClass: [NSArray class]])
     {
       return [[self commandForDevice: device suffix: @"set/schedule" text: text]
-               described: [NSString stringWithFormat: _(@"Schedule: %d messages"), (int)[value count]]];
+               described: [NSString stringWithFormat: _(@"Schedule: %d entries"), (int)[value count]]];
     }
   return [[self commandForDevice: device suffix: [@"set/" stringByAppendingString: key] text: text] described: [NSString stringWithFormat: _(@"Setting %@: %@"), key, FLOneLineOfText(text)]];
 }

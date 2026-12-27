@@ -30,6 +30,11 @@ RxJava (Apache-2.0), and this code (MIT).
    To add contacts later, put only the new `contact=`, `tv=` and `babyphone-key=` lines into `/sdcard/minicall-add.conf`
    and start the app again (`adb shell am force-stop org.minicall` first): they go behind the settings already there,
    which stay as they are. A name that is there already with another value is refused.
+   A new broker login does not come this way (the card is readable by other apps): `minitunnel NAME set-login`
+   sends it, after it has changed the device's own login, sealed in a broadcast to the app's `LoginReceiver`
+   (only adb's shell user and root may send it; see `LoginReceiver.java` and `LoginBox.java`). The app tries the
+   login on its own topic (log in, subscribe, publish) and only then keeps it; a call that is running keeps its
+   connection until it ends.
 3. On the Echo Show: run `scripts/install-amazon-block.sh` of the echo-show-2gen repository, so that the firewall
    lets the new app out, and install its `echowake.sh`, which gives the microphone to a call (see below).
 

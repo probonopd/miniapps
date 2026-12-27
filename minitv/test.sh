@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host tests of the voice matching, the spoken station names, the number keys, the key assignment and the radio directory. Usage: sh test.sh
+# Host tests of the voice matching, the spoken station names, the number keys, the key assignment, the radio directory and the schedule actions. Usage: sh test.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
@@ -16,3 +16,5 @@ javac -encoding UTF-8 -cp "$android" -d "$out" "$here/java/org/minitv/Radio.java
 java -cp "$out:$android" org.minitv.RadioTest
 javac -encoding UTF-8 -cp "$android" -d "$out" "$here/java/org/minitv/KeyMap.java" "$here/test/KeyMapTest.java"
 java -cp "$out:$android" org.minitv.KeyMapTest
+javac -encoding UTF-8 -cp "$android" -d "$out" "$here/java/org/minitv/Schedule.java" "$here/java/org/minitv/RadioRun.java" "$here/test/ScheduleTest.java"
+java -cp "$out:$android" org.minitv.ScheduleTest

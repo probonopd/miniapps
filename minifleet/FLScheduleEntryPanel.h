@@ -9,13 +9,27 @@
 #import "FLMessageOptionsFields.h"
 
 /**
- * The sheet in which one scheduled message is written: its text, how it is presented, and when it runs.
- * The end is asked as the last time it may still run. The sheet stays open after Save until its owner
+ * The sheet in which one entry of a schedule is written: what it does (a message with its text and how it
+ * is presented; for a device that can, a radio station for some minutes, or turning off) and when it runs.
+ * Only what the device says it can do is offered. The end is asked as the last time it may still run. The sheet stays open after Save until its owner
  * closes it, so that what the device answers can be shown where the mistake can be corrected.
  */
 @interface FLScheduleEntryPanel : FLSheet
 {
+  NSArray *_labels;           /* Action, Message, Station, For, From, Every */
+  CGFloat _labelWidth;
+  CGFloat _width;
+  NSPopUpButton *_action;
   NSTextField *_message;
+  NSPopUpButton *_station;
+  NSTextField *_minutes;
+  NSTextField *_minutesUnit;
+  NSTextField *_offNote;
+  NSTextField *_until;
+  NSTextField *_untilNote;
+  NSTextField *_everyUnit;
+  NSTextField *_note;
+  BOOL _offersActions;
   NSPopUpButton *_saved;
   FLMessageOptionsFields *_presentation;
   NSTextField *_from;

@@ -35,6 +35,12 @@ const (
 	ModuleDir = "/data/adb/modules/minitunnel"
 )
 
+// ResetLogin makes provisioning take the broker login from minitv's settings (or --broker-from) again, also for a
+// device whose login was changed with set-login. Without it such a login is kept: minitv's file still holds the
+// one from before the change, and provisioning again would silently put that back, a login that may no longer
+// exist at the broker.
+var ResetLogin bool
+
 // DefaultSTUN are the STUN servers when none are given (minicall uses the first one too).
 var DefaultSTUN = []string{"stun.l.google.com:19302", "stun.cloudflare.com:3478"}
 
@@ -165,7 +171,19 @@ func Provision(name, serial string, owner ed25519.PublicKey, comment string, stu
 	if len(stun) == 0 {
 		stun = DefaultSTUN
 	}
-	cfg, err := json.MarshalIndent(device.Config{Broker: bc, STUN: stun}, "", "  ")
+	loginID := ""
+	if !ResetLogin {
+		// The device's own configuration is the only place that has a login set with set-login.
+		old, err := a.read(Dir + "/" + device.ConfigFile)
+		if err != nil {
+			return d, err
+		}
+		var have device.Config
+		if old != "" && json.Unmarshal([]byte(old), &have) == nil && have.LoginID != "" {
+			bc, loginID = device.KeepLogin(bc, have.Broker), have.LoginID
+		}
+	}
+	cfg, err := json.MarshalIndent(device.Config{Broker: bc, STUN: stun, LoginID: loginID}, "", "  ")
 	if err != nil {
 		return d, err
 	}
@@ -199,6 +217,6 @@ func Provision(name, serial string, owner ed25519.PublicKey, comment string, stu
 	if _, err := keys.Decode(pub); err != nil {
 		return d, fmt.Errorf("%s: the service did not start (no %s): see logcat -s minitunnel", serial, device.PublicFile)
 	}
-	d = client.Device{Name: name, Broker: bc, Key: pub, STUN: stun}
+	d = client.Device{Name: name, Broker: bc, Key: pub, STUN: stun, LoginID: loginID}
 	return d, client.SaveDevice(name, d)
 }

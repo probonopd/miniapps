@@ -54,6 +54,7 @@ On the PC:
   minitunnel NAME adb ARGS...                any adb command
   minitunnel NAME forward                    keep a tunnel open and print its adb address
   minitunnel NAME self-update BINARY         replace minitunnel on the device (rolls back if it fails)
+  minitunnel NAME set-login [--test-only]    change the device's broker login safely (LOGIN-CONTRACT.md)
 
 On the device (started by init, or as root by a Magisk module with --uid and --gids):
   minitunnel serve [--dir /data/minitunnel] [--uid UID --gids GID,...]
@@ -115,6 +116,10 @@ func serve(args []string) error {
 	fs.Parse(args)
 	packages := gateway.PackagesList
 	if *app {
+		// What "provision --app" left for this start; a login that set-login gave the device stays.
+		device.TakeProvisioned(*dir, func(format string, args ...any) {
+			fmt.Fprintf(androiddns.Logcat{}, "minitunnel: "+format, args...)
+		})
 		packages = filepath.Join(*dir, device.PackagesFile)
 		androiddns.File = filepath.Join(*dir, device.DNSFile)
 		link.InterfacesFile = filepath.Join(*dir, device.InterfacesFile)
@@ -284,6 +289,7 @@ func provisionCmd(args []string) error {
 	app := fs.Bool("app", false, "the device has no root and runs the minitunnel app")
 	from := fs.String("broker-from", "", "with --app: the pinned device whose broker login to use")
 	topic := fs.String("topic", "", "with --app: the device's own MQTT topic")
+	fs.BoolVar(&provision.ResetLogin, "reset-login", false, "drop a login that set-login gave the device (take minitv's or --broker-from's again)")
 	fs.Parse(args[1:])
 	if *serial == "" {
 		return errors.New("--serial is needed")
@@ -536,6 +542,9 @@ func deviceCmd(name string, args []string) error {
 	if len(args) == 0 {
 		return errors.New("what to do: shell, run, install, push, pull, adb or forward (minitunnel help)")
 	}
+	if args[0] == "set-login" {
+		os.Exit(setLoginCmd(name, relay, args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	d, err := client.LoadDevice(name)
 	if err != nil {
 		return err
@@ -546,6 +555,9 @@ func deviceCmd(name string, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if d, err = client.ResolveLogin(ctx, k, d); err != nil {
+		return err
+	}
 	if args[0] == "self-update" {
 		if len(args) != 2 {
 			return errors.New("usage: minitunnel NAME self-update BINARY (for the device, e.g. build/minitunnel-armv7)")

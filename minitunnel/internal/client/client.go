@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/probonopd/miniapps/minitunnel/internal/atomicfile"
 	"github.com/probonopd/miniapps/minitunnel/internal/broker"
 	"github.com/probonopd/miniapps/minitunnel/internal/keys"
 	"github.com/probonopd/miniapps/minitunnel/internal/link"
@@ -33,6 +34,9 @@ type Device struct {
 	// The device's public key, read over USB or the LAN at provisioning: answers signed by any other key are dropped.
 	Key  string   `json:"key"`
 	STUN []string `json:"stun"`
+	// The id of the login change (set-login) that put Broker's login here, as the device has it in its own
+	// configuration; empty: the login is the one from provisioning.
+	LoginID string `json:"login_id,omitempty"`
 }
 
 // Dir is ~/.config/minitunnel.
@@ -55,6 +59,19 @@ func devicePath(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "devices", name+".json"), nil
+}
+
+// KnownDevice reads a pinned device, if there is one of that name.
+func KnownDevice(name string) (Device, bool, error) {
+	p, err := devicePath(name)
+	if err != nil {
+		return Device{}, false, err
+	}
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		return Device{}, false, nil
+	}
+	d, err := LoadDevice(name)
+	return d, err == nil, err
 }
 
 // LoadDevice reads a pinned device.
@@ -91,7 +108,8 @@ func SaveDevice(name string, d Device) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, append(data, '\n'), 0o600)
+	// The file holds the only copy of the device's pinned key on this PC: a write cut short must not lose it.
+	return atomicfile.Write(p, append(data, '\n'), 0o600)
 }
 
 // Tunnel is an open tunnel: Addr ("127.0.0.1:port") leads to the device's adb.
@@ -110,7 +128,7 @@ var dbg = func() *log.Logger {
 		return nil
 	}
 	l := log.New(os.Stderr, "minitunnel: ", log.LstdFlags|log.Lmicroseconds)
-	broker.Logger = l
+	broker.SetLogger(l)
 	return l
 }()
 
@@ -156,6 +174,11 @@ func Open(ctx context.Context, owner ed25519.PrivateKey, d Device, relay bool) (
 		// up on a momentary network or name-resolution hiccup.
 		deadline := time.Now().Add(BrokerWaitLimit)
 		for !cl.Connected() {
+			// Waiting does not help against a login the broker refuses, and "check the network" would mislead.
+			if err := cl.Err(); errors.Is(err, broker.ErrLogin) {
+				cl.Close()
+				return nil, fmt.Errorf("broker %s: %w", d.Broker.Host, err)
+			}
 			if time.Now().After(deadline) {
 				cl.Close()
 				return nil, fmt.Errorf("%w %s: check its network and name resolution", ErrBroker, d.Broker.Host)

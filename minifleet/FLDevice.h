@@ -76,6 +76,13 @@ extern const NSTimeInterval FLDeviceStaleInterval;
 - (BOOL)supportsSpeech;
 /** The device takes cmd/off and cmd/on: what the power button on its own screen does. */
 - (BOOL)supportsPowerButton;
+/**
+ * What an entry of the device's schedule can do besides a message (FLScheduleActionRadio, FLScheduleActionOff),
+ * as its status lists it; empty for a device from before these, which refuses such an entry.
+ */
+- (NSArray *)scheduleActions;
+/** A message every device with a schedule runs; anything else only when the device lists it. */
+- (BOOL)supportsScheduleAction: (NSString *)action;
 /** NO while the device says it is turned off (its program stopped, its display dark). */
 - (BOOL)isTurnedOn;
 /** The stations the device offers on its radio, each a dictionary with "id" and "name"; nil when it tells none. */

@@ -78,20 +78,7 @@ final class Signaling {
 		this.s = s;
 		this.callKey = callKey;
 		this.listener = listener;
-		Mqtt3ClientBuilder b = MqttClient.builder().useMqttVersion3().identifier("minicall-" + UUID.randomUUID())
-				.serverHost(s.mqttHost).serverPort(s.mqttPort);
-		if (s.mqttTls) {
-			TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-			tmf.init((KeyStore) null);
-			// Server certificate and host name are always verified.
-			b = b.sslConfig(MqttClientSslConfig.builder().trustManagerFactory(tmf).build());
-		}
-		// Login and last will on the client, not on the first connect only: the automatic reconnect (after a change
-		// from WLAN to mobile data, say) used none, and the broker refused it.
-		if (!s.mqttUser.isEmpty()) {
-			b = b.simpleAuth().username(s.mqttUser).password(s.mqttPassword.getBytes(StandardCharsets.UTF_8))
-					.applySimpleAuth();
-		}
+		Mqtt3ClientBuilder b = broker(s);
 		b = b.willPublish().topic(s.mqttTopic + "/status").payload(status(false)).qos(MqttQos.AT_LEAST_ONCE)
 				.retain(true).applyWillPublish();
 		// At most 10 s between attempts (the default grows to 2 minutes): a phone that has just got its WLAN back
@@ -107,6 +94,28 @@ final class Signaling {
 				.buildAsync();
 		client.publishes(MqttGlobalPublishFilter.SUBSCRIBED, this::onMessage);
 		connect();
+	}
+
+	/**
+	 * A client for the broker of s, with its login. Also what a new login is tried with before it is taken over
+	 * (LoginChange): the same TLS and the same way to log in as the connection that will use it.
+	 */
+	static Mqtt3ClientBuilder broker(Settings s) throws java.security.GeneralSecurityException {
+		Mqtt3ClientBuilder b = MqttClient.builder().useMqttVersion3().identifier("minicall-" + UUID.randomUUID())
+				.serverHost(s.mqttHost).serverPort(s.mqttPort);
+		if (s.mqttTls) {
+			TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+			tmf.init((KeyStore) null);
+			// Server certificate and host name are always verified.
+			b = b.sslConfig(MqttClientSslConfig.builder().trustManagerFactory(tmf).build());
+		}
+		// Login and last will on the client, not on the first connect only: the automatic reconnect (after a change
+		// from WLAN to mobile data, say) used none, and the broker refused it.
+		if (!s.mqttUser.isEmpty()) {
+			b = b.simpleAuth().username(s.mqttUser).password(s.mqttPassword.getBytes(StandardCharsets.UTF_8))
+					.applySimpleAuth();
+		}
+		return b;
 	}
 
 	// 20 s: a connection that died without a word (the phone changed networks) is noticed within about half a

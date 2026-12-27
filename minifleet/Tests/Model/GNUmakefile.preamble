@@ -11,3 +11,6 @@ t_FLMQTTClient_OBJC_FILES += ../../FLMQTTClient.m
 t_FLMQTTClient_TOOL_LIBS += $(shell pkg-config --libs libmosquitto)
 t_FLMQTTClient_OBJCFLAGS += $(shell pkg-config --cflags libmosquitto)
 ../../FLMQTTClient.m_FILE_FLAGS += $(shell pkg-config --cflags libmosquitto)
+
+# The login change runs a command; the test gives it ../fakeminitunnel.py.
+t_FLLoginChange_OBJC_FILES += ../../FLLoginChange.m

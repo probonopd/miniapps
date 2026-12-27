@@ -7,3 +7,7 @@ Tests/Model/tests.log
 Tests/Model/tests.sum
 Tests/Model/oldtests.*
 __pycache__/
+Tests/Real/GNUmakefile
+Tests/Real/tests.log
+Tests/Real/tests.sum
+Tests/Real/oldtests.*

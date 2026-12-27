@@ -176,6 +176,18 @@ static const CGFloat FLNumberWidth = 64.0;
   [self updateEnabled];
 }
 
+- (void)setHidden: (BOOL)hidden
+{
+  NSArray *views = [_labels arrayByAddingObjectsFromArray:
+    [NSArray arrayWithObjects: _mode, _showSeconds, _repeatCount, _pause, _showUnit, _repeatUnit, _pauseLabel, _pauseUnit, nil]];
+  NSUInteger i;
+
+  for (i = 0; i < [views count]; i++)
+    {
+      [[views objectAtIndex: i] setHidden: hidden];
+    }
+}
+
 - (void)showOptions: (FLMessageOptions *)options device: (FLDevice *)device
 {
   FLMessageOptions *shown = [options != nil ? options : [FLMessageOptions options]

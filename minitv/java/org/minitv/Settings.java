@@ -16,7 +16,7 @@ import org.json.JSONObject;
  * header: the channel name at the top after a channel change (off by default); header_mode: "picture" (until the first
  * picture is up, and as long as the stream does not start) or "seconds" (header_seconds); header_number: with the
  * channel number (off by default).
- * schedule: messages that come up by themselves (see checkSchedule), a JSON array.
+ * schedule: what happens by itself at its time (see Schedule and MqttService.checkSchedule), a JSON array.
  * clock: the time, shown permanently at the top right (off by default).
  * guide: the programme guide (channel list and programme texts); the playlist header decides until it is set.
  * jitsi_room: the family's video call room, joined with the green key (empty: the key does nothing).
@@ -94,7 +94,11 @@ final class Settings {
 		return number("header_seconds");
 	}
 
-	/** The scheduled messages, an array of {"id","text","from":"21:00","to":"05:00","every":30,"enabled", and the keys of MessageSpec}. */
+	/**
+	 * The schedule, an array of {"id","text","from":"21:00","to":"05:00","every":30,"enabled", and the keys of MessageSpec}
+	 * for a message, and of {"id","action":"radio","station","station_name","minutes", from, to, every, enabled} or
+	 * {"id","action":"off", ...} for what Schedule knows besides.
+	 */
 	static JSONArray schedule() {
 		try {
 			return new JSONArray(prefs.getString("schedule", "[]"));
@@ -109,14 +113,21 @@ final class Settings {
 		for (int i = 0; i < entries.length(); i++) {
 			JSONObject o = entries.optJSONObject(i);
 			if (o == null) return "schedule[" + i + "]: not an object";
+			String action = Schedule.checkAction(o);
+			if (action != null) {
+				return "schedule[" + i + "]: " + action;
+			}
+			boolean message = Schedule.action(o).equals(Schedule.MESSAGE);
 			String text = o.optString("text", "");
-			if (text.trim().isEmpty() || text.length() > 500) return "schedule[" + i + "]: text 1 to 500 characters";
+			if (message && (text.trim().isEmpty() || text.length() > 500)) {
+				return "schedule[" + i + "]: text 1 to 500 characters";
+			}
 			if (minutes(o.optString("from", "")) < 0) return "schedule[" + i + "]: from as HH:mm";
 			if (minutes(o.optString("to", "")) < 0) return "schedule[" + i + "]: to as HH:mm";
 			int every = o.optInt("every", 0);
 			if (every < 1 || every > 1440) return "schedule[" + i + "]: every 1 to 1440 minutes";
 			if (o.has("enabled") && !(o.opt("enabled") instanceof Boolean)) return "schedule[" + i + "]: enabled true or false";
-			String presentation = MessageSpec.check(o);
+			String presentation = message ? MessageSpec.check(o) : null;
 			if (presentation != null) return "schedule[" + i + "]: " + presentation;
 		}
 		return null;
@@ -249,7 +260,9 @@ final class Settings {
 		JSONArray entries = schedule();
 		for (int i = 0; i < entries.length(); i++) {
 			JSONObject o = entries.optJSONObject(i);
-			if (o != null && o.optBoolean("enabled", true) && speech() && MessageSpec.of(o).voice()) texts.add(o.optString("text", ""));
+			if (o != null && o.optBoolean("enabled", true) && Schedule.action(o).equals(Schedule.MESSAGE) && speech() && MessageSpec.of(o).voice()) {
+				texts.add(o.optString("text", ""));
+			}
 		}
 		return texts;
 	}

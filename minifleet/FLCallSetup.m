@@ -104,6 +104,11 @@ FLSetCallProblem(NSString **problem, NSString *text)
   return _topic;
 }
 
+- (NSString *)signerPath
+{
+  return _signerPath;
+}
+
 - (NSString *)directoryWithProblem: (NSString **)problem
 {
   NSFileManager *manager = [NSFileManager defaultManager];

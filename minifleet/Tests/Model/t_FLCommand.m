@@ -112,7 +112,7 @@ main(void)
   PASS_EQUAL(Text(c), @"Living Room", "a text is set as it is");
   c = [FLCommand setSetting: @"schedule" value: [NSArray array] device: d problem: &problem];
   PASS_EQUAL(Text(c), @"[]", "a list is set as JSON");
-  PASS_EQUAL([c plainDescriptionForDevice: d], @"Schedule: 0 messages", "a schedule is told by its size, not as JSON");
+  PASS_EQUAL([c plainDescriptionForDevice: d], @"Schedule: 0 entries", "a schedule is told by its size, not as JSON");
   PASS([FLCommand setSetting: @"a/b" value: @"x" device: d problem: &problem] == nil, "a key cannot reach another topic");
   PASS([FLCommand setSetting: @"#" value: @"x" device: d problem: &problem] == nil, "nor be a wildcard");
 

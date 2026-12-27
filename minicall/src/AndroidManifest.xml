@@ -48,6 +48,9 @@
                 <action android:name="org.minicall.action.HANGUP"/>
             </intent-filter>
         </receiver>
+        <!-- A new broker login from the owner's PC, over adb: only the shell user and root hold this permission. -->
+        <receiver android:name=".LoginReceiver" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"/>
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

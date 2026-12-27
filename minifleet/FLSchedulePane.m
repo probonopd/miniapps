@@ -99,14 +99,26 @@ static const NSUInteger FLQuestionTextLength = 40;
 
   [_add setEnabled: live && [_entries count] < FLScheduleMaxEntries];
   [_duplicate setEnabled: live && selected && [_entries count] < FLScheduleMaxEntries];
-  [_edit setEnabled: live && selected];
+  /* What a newer device's entry does is not known here: it can be switched, copied and removed as it is. */
+  [_edit setEnabled: live && selected && [[self selectedEntry] hasKnownAction]];
   [_remove setEnabled: live && selected];
-  [_sendNow setEnabled: live && selected];
+  [_sendNow setEnabled: live && selected && [[self selectedEntry] isMessage]];
 }
 
 - (void)reload
 {
+  NSTableColumn *what = [_table tableColumnWithIdentifier: @"message"];
+  BOOL actions = [[_device scheduleActions] count] > 0;
+  NSUInteger i;
+
   ASSIGN(_entries, [FLSchedule entriesOfArray: [_device schedule]]);
+  for (i = 0; i < [_entries count] && !actions; i++)
+    {
+      actions = ![[_entries objectAtIndex: i] isMessage];
+    }
+  /* A schedule of messages only keeps the name its column always had. */
+  [[what headerCell] setStringValue: actions ? _(@"Action") : _(@"Message")];
+  [[_table headerView] setNeedsDisplay: YES];
   [_table reloadData];
   [self showRefusalOfListChange];
   [self enableButtons];
@@ -159,8 +171,13 @@ static const NSUInteger FLQuestionTextLength = 40;
   if ([identifier isEqualToString: @"message"])
     {
       /* What the entry leaves unsaid is shown as the device does it. */
-      NSString *how = [[[entry options] optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: _device]] summary];
+      NSString *how;
 
+      if (![entry isMessage])
+        {
+          return [entry whatSummary];
+        }
+      how = [[[entry options] optionsFilledFrom: [FLMessageOptionsFields defaultsOfDevice: _device]] summary];
       return [how length] > 0 ? [NSString stringWithFormat: @"%@ - %@", [entry text], how] : [entry text];
     }
   return [self nextRunOfEntry: entry];
@@ -256,14 +273,15 @@ static const NSUInteger FLQuestionTextLength = 40;
     }
   alert = AUTORELEASE([[NSAlert alloc] init]);
   /* The question is one line that does not wrap; the device is named in the text below it, which does. */
-  text = [[[entry text] componentsSeparatedByCharactersInSet: [NSCharacterSet newlineCharacterSet]] componentsJoinedByString: @" "];
+  text = [[[entry whatSummary] componentsSeparatedByCharactersInSet: [NSCharacterSet newlineCharacterSet]] componentsJoinedByString: @" "];
   if ([text length] > FLQuestionTextLength)
     {
       text = [[text substringToIndex: FLQuestionTextLength] stringByAppendingString: @"..."];
     }
   [alert setMessageText: [NSString stringWithFormat: _(@"Remove \"%@\" from the schedule?"), text]];
-  [alert setInformativeText: [NSString stringWithFormat:
-    _(@"\"%@\" will no longer bring this message up. To pause it only, switch it off in the list."), [_device displayName]]];
+  [alert setInformativeText: [NSString stringWithFormat: [entry isMessage]
+    ? _(@"\"%@\" will no longer bring this message up. To pause it only, switch it off in the list.")
+    : _(@"\"%@\" will no longer do this by itself. To pause it only, switch it off in the list."), [_device displayName]]];
   [alert addButtonWithTitle: _(@"Remove")];
   [alert addButtonWithTitle: _(@"Cancel")];
   /* The question names this device; the answer must not reach another one. */
@@ -297,7 +315,7 @@ static const NSUInteger FLQuestionTextLength = 40;
 
 - (void)sendNow: (id)sender
 {
-  if ([self selectedEntry] != nil)
+  if ([[self selectedEntry] isMessage])
     {
       [self sendEntryNow: [self selectedEntry]];
     }
@@ -328,7 +346,7 @@ static const NSUInteger FLQuestionTextLength = 40;
   FLScheduleEntry *entry = [self selectedEntry];
 
   /* A double click on the check box has switched the entry twice; it is not a wish to edit. */
-  if (entry != nil && [self deviceIsReachable]
+  if (entry != nil && [entry hasKnownAction] && [self deviceIsReachable]
       && !(sender == _table && [_table clickedColumn] == [_table columnWithIdentifier: @"on"]))
     {
       [self openSheetForEntry: entry original: [entry dictionary]];
@@ -339,7 +357,7 @@ static const NSUInteger FLQuestionTextLength = 40;
 {
   FLScheduleEntry *entry = [panel entry];
 
-  if (entry != nil && [panel device] == _device)
+  if (entry != nil && [entry isMessage] && [panel device] == _device)
     {
       [self sendEntryNow: entry];
     }

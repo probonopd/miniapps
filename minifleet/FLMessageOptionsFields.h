@@ -57,6 +57,8 @@
 /** Sent with these fields whenever the user changes a control. */
 - (void)setTarget: (id)target action: (SEL)action;
 - (void)setEnabled: (BOOL)enabled;
+/** Takes the rows away, or brings them back, where the view shows something else in their place. */
+- (void)setHidden: (BOOL)hidden;
 /** The number fields in the order Tab walks them. */
 - (NSArray *)keyViews;
 

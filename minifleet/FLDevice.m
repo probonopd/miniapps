@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #import "FLDevice.h"
+#import "FLSchedule.h"
 #import <GNUstepBase/GNUstep.h>
 #import <time.h>
 #import <stdio.h>
@@ -361,6 +362,33 @@ FLOneLine(NSString *text, NSUInteger limit)
 }
 
 - (BOOL)supportsPowerButton { return [self statusFlag: @"off"]; }
+
+- (NSArray *)scheduleActions
+{
+  id list = [[self status] objectForKey: @"schedule_actions"];
+  NSMutableArray *actions = [NSMutableArray array];
+  NSUInteger i;
+
+  /* Unlike the flags, a stale status rules these out: an entry the device cannot run is refused together
+     with the whole list it comes in. */
+  if (![list isKindOfClass: [NSArray class]])
+    {
+      return actions;
+    }
+  for (i = 0; i < [list count]; i++)
+    {
+      if ([[list objectAtIndex: i] isKindOfClass: [NSString class]])
+        {
+          [actions addObject: [list objectAtIndex: i]];
+        }
+    }
+  return actions;
+}
+
+- (BOOL)supportsScheduleAction: (NSString *)action
+{
+  return [action isEqualToString: FLScheduleActionMessage] || [[self scheduleActions] containsObject: action];
+}
 
 - (BOOL)isTurnedOn
 {

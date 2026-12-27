@@ -257,6 +257,36 @@ public final class CallService extends Service {
 		helper.stop();
 	}
 
+	// How long a new broker login waits for a call to end.
+	private static final long LOGIN_RETRY_MS = 10000;
+
+	/** A new broker login is tried and stored (LoginReceiver, on its thread): the running service connects with it. */
+	static void loginTaken(Settings next) {
+		new Handler(Looper.getMainLooper()).post(() -> {
+			if (instance != null) {
+				instance.loginChanged(next);
+			}
+		});
+	}
+
+	/** The new login is tried and stored: connect with it. */
+	private void loginChanged(Settings next) {
+		if (destroyed) {
+			return;
+		}
+		if (state != State.IDLE) {
+			// A call keeps the connection its signaling runs over; the new login is used from its end on.
+			main.postDelayed(() -> loginChanged(next), LOGIN_RETRY_MS);
+			return;
+		}
+		if (signaling != null) {
+			signaling.close();
+		}
+		settings = next;
+		startSignaling();
+		notifyListener();
+	}
+
 	private void startSignaling() {
 		try {
 			signaling = new Signaling(settings, callKey, new Signaling.Listener() {
