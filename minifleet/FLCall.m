@@ -116,6 +116,16 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
   return _babyphone;
 }
 
+- (BOOL)isPending
+{
+  return _state >= FLCallStatePreparing && _state <= FLCallStateConnecting;
+}
+
+- (BOOL)wasConnected
+{
+  return _wasConnected;
+}
+
 - (FLCallState)state
 {
   return _state;
@@ -134,6 +144,10 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
 - (void)setState: (FLCallState)state
 {
   _state = state;
+  if (state == FLCallStateConnected)
+    {
+      _wasConnected = YES;
+    }
   [_delegate callDidChange: self];
 }
 
@@ -161,6 +175,11 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
       [_publisher publish: [FLCommand endCallWithID: _identifier callTopic: _callTopic] problem: NULL];
     }
   ASSIGNCOPY(_problem, problem);
+  if (problem != nil)
+    {
+      /* The window is gone once closed; the log is where a failed call can be looked up later. */
+      NSLog(@"call with %@ ended: %@", _peerName, problem);
+    }
   [self setState: FLCallStateEnded];
 }
 
@@ -197,7 +216,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
 - (void)noConnection
 {
   [self endWithProblem: [NSString stringWithFormat:
-    _(@"%@ answered, but no connection came about: the networks between here and there do not let it through."),
+    _(@"%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other."),
     _peerName]
             tellDevice: YES];
 }
@@ -274,9 +293,28 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
     {
       NSString *why = [event objectForKey: @"param"];
 
-      [self endWithProblem: [why isKindOfClass: [NSString class]] && ![why isEqualToString: @"closed"]
-                              ? [NSString stringWithFormat: _(@"The call ended: %@"), why] : (NSString *)nil
-                tellDevice: YES];
+      NSString *problem = nil;
+
+      if ([why isKindOfClass: [NSString class]] && ![why isEqualToString: @"closed"])
+        {
+          /* The engine's error text means nothing to the user: it goes to the log only. */
+          NSLog(@"call engine: %@", why);
+          if (_state == FLCallStatePreparing)
+            {
+              problem = _(@"This computer could not reach the internet to find its network address. Check its network connection.");
+            }
+          else if (_wasConnected)
+            {
+              problem = [NSString stringWithFormat: _(@"The connection to %@ was lost."), _peerName];
+            }
+          else
+            {
+              problem = [NSString stringWithFormat:
+                _(@"No connection to %@ came about. Check that this computer and the device are online and can reach each other."),
+                _peerName];
+            }
+        }
+      [self endWithProblem: problem tellDevice: YES];
     }
 }
 

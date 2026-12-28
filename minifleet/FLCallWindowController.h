@@ -35,6 +35,7 @@ extern NSString * const FLCallWindowDidCloseNotification;
   NSWindow *_window;
   FLCallView *_view;
   NSTextField *_status;
+  NSProgressIndicator *_spinner;
   NSButton *_end;
   NSButton *_mute;
   NSButton *_ownPicture;

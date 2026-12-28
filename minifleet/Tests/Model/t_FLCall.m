@@ -138,6 +138,7 @@ main(void)
   PASS([call handleMessage: Msg(Below(call, @"answer"), @"{\"type\":\"answer\",\"sdp\":\"v=0 answer\",\"screen\":\"960x480\"}", NO)],
        "the device's answer is ours");
   PASS([call state] == FLCallStateConnecting, "then the connection is made");
+  PASS([call isPending] && ![call wasConnected], "until then the call is pending");
   PASS_EQUAL([r->commands lastObject], @"webrtc_remote", "the engine gets the answer");
   PASS_EQUAL([[r->parameters lastObject] objectForKey: @"sdp"], @"v=0 answer", "its SDP");
   PASS_EQUAL([[r->parameters lastObject] objectForKey: @"type"], @"answer", "as an answer");
@@ -187,6 +188,13 @@ main(void)
   PASS([[call problem] rangeOfString: @"no key"].location != NSNotFound, "and the reason is shown");
 
   /* What can go wrong. */
+  r = [[Recorder new] autorelease];
+  call = NewCall(r, NO);
+  [call start];
+  [call handleEngineEvent: Event(@"CLOSED", @"param", @"Operation timed out [110]")];
+  PASS([[call problem] rangeOfString: @"network address"].location != NSNotFound,
+       "an engine failing before the offer is told in words, not with its error text");
+
   r = [[Recorder new] autorelease];
   call = NewCall(r, NO);
   [call start];

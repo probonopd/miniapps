@@ -28,6 +28,8 @@
   NSTextField *_name;
   NSTextField *_summary;
   NSTextField *_placeholder;
+  NSProgressIndicator *_spinner;
+  BOOL _waitingForDevices;    /* just connected: retained messages may still be on their way */
   NSTabView *_tabs;
   NSArray *_panes;
   FLNowPane *_nowPane;

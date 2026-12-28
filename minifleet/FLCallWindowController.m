@@ -169,6 +169,13 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
       [_view setShowsOwnPicture: FLCallShowsOwnPicture()];
     }
 
+  _spinner = AUTORELEASE([[NSProgressIndicator alloc] initWithFrame:
+    NSMakeRect(FL_CONTENT_SIDE_MARGIN, FL_SPACE_12 + 2, FL_LABEL_HEIGHT, FL_LABEL_HEIGHT)]);
+  [_spinner setStyle: NSProgressIndicatorSpinningStyle];
+  [_spinner setIndeterminate: YES];
+  [_spinner setDisplayedWhenStopped: NO];
+  [root addSubview: _spinner];
+
   _status = [FLPane staticText: @"" small: NO inView: root];
   [_status setFrame: NSMakeRect(FL_CONTENT_SIDE_MARGIN, FL_SPACE_12 + 2, x - FL_SPACE_12 - FL_CONTENT_SIDE_MARGIN, FL_LABEL_HEIGHT)];
   [_status setAutoresizingMask: NSViewWidthSizable];
@@ -279,6 +286,13 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 {
   [_call hangUp];
   [self releaseDevices];
+  if ([_window attachedSheet] != nil)
+    {
+      NSWindow *sheet = [_window attachedSheet];
+
+      [NSApp endSheet: sheet];
+      [sheet orderOut: self];
+    }
   [_window close];
 }
 
@@ -307,6 +321,28 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
     }
 }
 
+/* The status line makes room for the spinner only while there is one. */
+- (void)showStatus
+{
+  NSRect frame = [_status frame];
+  CGFloat left = FL_CONTENT_SIDE_MARGIN + ([_call isPending] ? FL_LABEL_HEIGHT + FL_BUTTON_INTERSPACE : 0);
+
+  frame.size.width = NSMaxX(frame) - left;
+  frame.origin.x = left;
+  [_status setFrame: frame];
+  [_status setStringValue: [self statusText]];
+  [_status setToolTip: [self statusText]];
+  if ([_call isPending])
+    {
+      [_spinner startAnimation: self];
+    }
+  else
+    {
+      [_spinner stopAnimation: self];
+    }
+  [[_window contentView] setNeedsDisplay: YES];
+}
+
 - (void)callDidChange: (FLCall *)call
 {
   NSArray *shape = [[call remoteScreen] componentsSeparatedByString: @"x"];
@@ -315,8 +351,7 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
     {
       [_media setPictureShape: NSMakeSize([[shape objectAtIndex: 0] intValue], [[shape objectAtIndex: 1] intValue])];
     }
-  [_status setStringValue: [self statusText]];
-  [_status setToolTip: [self statusText]];
+  [self showStatus];
   if ([call state] == FLCallStateEnded)
     {
       [_mute setEnabled: NO];
@@ -330,11 +365,41 @@ static NSString * const FLCallSTUN = @"stun.l.google.com:19302";
 - (void)callEnded
 {
   [self releaseDevices];
-  /* A call that ended as wanted needs no window; one that failed keeps it, so that the reason can be read. */
+  /* A call that ended as wanted needs no window; one that failed says why. */
   if ([_call problem] == nil && _mediaProblem == nil)
     {
       [_window close];
     }
+  else if ([_call problem] != nil && [_window isVisible])
+    {
+      [self reportFailure];
+    }
+}
+
+- (void)reportFailure
+{
+  NSAlert *alert = AUTORELEASE([[NSAlert alloc] init]);
+
+  if ([_call wasConnected])
+    {
+      [alert setMessageText: [_call isBabyphone] ? _(@"The babyphone stopped.") : _(@"The call ended.")];
+    }
+  else
+    {
+      [alert setMessageText: [_call isBabyphone] ? _(@"The babyphone cannot be started.") : _(@"The call cannot be made.")];
+    }
+  [alert setInformativeText: [_call problem]];
+  [alert addButtonWithTitle: _(@"OK")];
+  [alert beginSheetModalForWindow: _window
+                    modalDelegate: self
+                   didEndSelector: @selector(failureSheetDidEnd:returnCode:contextInfo:)
+                      contextInfo: NULL];
+}
+
+- (void)failureSheetDidEnd: (NSAlert *)alert returnCode: (NSInteger)code contextInfo: (void *)context
+{
+  [[alert window] orderOut: self];
+  [_window performSelector: @selector(close) withObject: nil afterDelay: 0];
 }
 
 - (void)end: (id)sender

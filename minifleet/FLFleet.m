@@ -38,6 +38,27 @@ static const NSUInteger FLTopicLimit = 5000;
 
 @implementation FLFleet
 
++ (NSString *)emptyTextWithProblem: (NSString *)problem
+                         connected: (BOOL)connected
+                        connecting: (BOOL)connecting
+                           waiting: (BOOL)waiting
+{
+  if (problem != nil)
+    {
+      return problem;
+    }
+  if (!connected)
+    {
+      return connecting ? _(@"Connecting to the broker...") : _(@"Not connected");
+    }
+  if (waiting)
+    {
+      return _(@"Connecting...");
+    }
+  /* Not "there are none": all that is known is that nothing has arrived. */
+  return _(@"No device has reported yet.");
+}
+
 + (NSArray *)subscriptionFilters
 {
   /* The hosted broker refuses a filter that starts with a wildcard for all levels ("#", "+/#"), and it
