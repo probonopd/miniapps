@@ -25,6 +25,11 @@ extern NSString * const FLFleetDidChangeNotification;
 /** The topic filters to subscribe to; see FLFleet.m for why this one. */
 + (NSArray *)subscriptionFilters;
 
+/** What to show while no device is listed. waiting: connected, but the broker may not have sent everything yet. */
++ (NSString *)emptyTextWithProblem: (NSString *)problem
+                         connected: (BOOL)connected
+                        connecting: (BOOL)connecting
+                           waiting: (BOOL)waiting;
 - (void)handleMessage: (FLMessage *)message;
 /** Devices in list order: by topic, so that a device is followed by the devices below it. */
 - (NSArray *)devices;

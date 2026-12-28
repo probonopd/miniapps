@@ -54,7 +54,6 @@
 "Name" = "Name";
 "Name of a contact on the device" = "Name eines Kontakts auf dem Ger\u00e4t";
 "No broker is set. Enter the server in Preferences." = "Kein Broker festgelegt. Geben Sie den Server in den Einstellungen ein.";
-"No devices on this broker yet." = "Noch keine Ger\u00e4te auf diesem Broker.";
 "No secure connection: the broker's certificate was not accepted." = "Keine sichere Verbindung: Das Zertifikat des Brokers wurde nicht akzeptiert.";
 "No update for %d h" = "Seit %d h keine Meldung";
 "No update for %d min" = "Seit %d min keine Meldung";
@@ -283,7 +282,6 @@
 "%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other." = "%@ hat angenommen, aber es kam keine Verbindung zustande. Dieser Computer und das Ger\u00e4t sind wohl in verschiedenen Netzen, die keine direkte Verbindung zulassen.";
 "The babyphone request could not be signed: %@" = "Die Babyphone-Anfrage konnte nicht signiert werden: %@";
 "The call engine made no offer." = "Das Anrufprogramm hat kein Angebot erstellt.";
-"The call ended: %@" = "Der Anruf wurde beendet: %@";
 "The call engine stopped." = "Das Anrufprogramm wurde beendet.";
 "%@ does not allow this computer as a babyphone. Its minicall.conf lacks the babyphone-key= line for this computer (Device > Set Up Calls...)." = "%@ l\u00e4sst diesen Computer nicht als Babyphone zu. Dort fehlt in minicall.conf die Zeile babyphone-key= f\u00fcr diesen Computer (Ger\u00e4t > Anrufe einrichten...).";
 "%@ is busy right now." = "%@ ist gerade besetzt.";
@@ -409,3 +407,11 @@
 "This app does not know what this entry does and cannot change it." = "Diese App weiß nicht, was dieser Eintrag tut, und kann ihn nicht ändern.";
 "Choose a station." = "Bitte einen Sender wählen.";
 "The radio plays for 1 to %d minutes." = "Das Radio spielt 1 bis %d Minuten.";
+"No device has reported yet." = "Bisher hat sich kein Ger\u00e4t gemeldet.";
+"The babyphone cannot be started." = "Das Babyphone kann nicht gestartet werden.";
+"The call cannot be made." = "Der Anruf ist nicht m\u00f6glich.";
+"The babyphone stopped." = "Das Babyphone wurde beendet.";
+"The call ended." = "Der Anruf wurde beendet.";
+"This computer could not reach the internet to find its network address. Check its network connection." = "Dieser Computer konnte das Internet nicht erreichen, um seine Netzwerkadresse zu ermitteln. Bitte die Netzwerkverbindung pr\u00fcfen.";
+"The connection to %@ was lost." = "Die Verbindung zu %@ ist abgerissen.";
+"No connection to %@ came about. Check that this computer and the device are online and can reach each other." = "Es kam keine Verbindung zu %@ zustande. Bitte pr\u00fcfen, ob dieser Computer und das Ger\u00e4t online sind und einander erreichen.";

@@ -54,6 +54,7 @@ typedef enum {
   NSString *_remoteScreen;
   BOOL _babyphone;
   FLCallState _state;
+  BOOL _wasConnected;
   NSTimeInterval _answerTimeout;
   NSTimeInterval _connectTimeout;
   id <FLCallEngine> _engine;
@@ -83,6 +84,10 @@ typedef enum {
 - (NSString *)callTopic;
 - (NSString *)peerName;
 - (BOOL)isBabyphone;
+/** Under way, but not yet connected. */
+- (BOOL)isPending;
+/** Whether the two ends ever reached each other. */
+- (BOOL)wasConnected;
 - (FLCallState)state;
 /** Why the call ended when nobody hung up, in words for the user; nil otherwise. */
 - (NSString *)problem;

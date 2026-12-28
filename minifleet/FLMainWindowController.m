@@ -22,6 +22,10 @@ static const NSTimeInterval FLNoticeSeconds = 8.0;
 /* The device list shows "No update for N min": once in a while is often enough. */
 static const NSTimeInterval FLClockSeconds = 20.0;
 
+static const CGFloat FLSpinnerSize = 32;
+/* Retained messages arrive within a second or so; a slow network needs some more. */
+static const NSTimeInterval FLDeviceWaitSeconds = 6;
+
 @interface FLRootView : FLPaneView
 @end
 
@@ -161,6 +165,11 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   _placeholder = [self textWithFont: [NSFont systemFontOfSize: 13] inView: root];
   [_placeholder setTextColor: [NSColor disabledControlTextColor]];
   [_placeholder setAlignment: NSCenterTextAlignment];
+  _spinner = AUTORELEASE([[NSProgressIndicator alloc] initWithFrame: NSZeroRect]);
+  [_spinner setStyle: NSProgressIndicatorSpinningStyle];
+  [_spinner setIndeterminate: YES];
+  [_spinner setDisplayedWhenStopped: NO];
+  [root addSubview: _spinner];
 
   _tabs = AUTORELEASE([[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 600, 400)]);
   [_tabs setDelegate: (id)self];
@@ -199,6 +208,9 @@ static const NSTimeInterval FLClockSeconds = 20.0;
                               contentHeight - FLHeaderHeight - FL_SPACE_12)];
   [_placeholder setFrame: NSMakeRect(detailX + FL_CONTENT_SIDE_MARGIN, floor(contentHeight / 2) - 20,
                                      detailWidth - 2 * FL_CONTENT_SIDE_MARGIN, 40)];
+  [_spinner setFrame: NSMakeRect(detailX + floor((detailWidth - FLSpinnerSize) / 2),
+                                 floor(contentHeight / 2) - 20 - FL_SPACE_12 - FLSpinnerSize,
+                                 FLSpinnerSize, FLSpinnerSize)];
   /* The tab view places only the selected item's view; the others would keep a stale size and origin. */
   for (i = 0; i < (NSUInteger)[_tabs numberOfTabViewItems]; i++)
     {
@@ -284,7 +296,16 @@ static const NSTimeInterval FLClockSeconds = 20.0;
       DESTROY(_connectionProblem);
       /* The broker sends every retained message again; what was known may have been removed meanwhile. */
       [_fleet reset];
+      _waitingForDevices = YES;
+      [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(stopWaiting) object: nil];
+      [self performSelector: @selector(stopWaiting) withObject: nil afterDelay: FLDeviceWaitSeconds];
     }
+  [self refresh];
+}
+
+- (void)stopWaiting
+{
+  _waitingForDevices = NO;
   [self refresh];
 }
 
@@ -477,17 +498,20 @@ static const NSTimeInterval FLClockSeconds = 20.0;
         }
       [_summary setStringValue: [parts componentsJoinedByString: @" - "]];
     }
-  else if (_connectionProblem != nil)
+  else
     {
-      [_placeholder setStringValue: _connectionProblem];
+      [_placeholder setStringValue: [FLFleet emptyTextWithProblem: _connectionProblem
+                                                       connected: [self isConnected]
+                                                      connecting: _client != nil
+                                                         waiting: _waitingForDevices]];
     }
-  else if ([self isConnected])
+  if (device == nil && _connectionProblem == nil && _client != nil && (![self isConnected] || _waitingForDevices))
     {
-      [_placeholder setStringValue: _(@"No devices on this broker yet.")];
+      [_spinner startAnimation: self];
     }
   else
     {
-      [_placeholder setStringValue: _client != nil ? _(@"Connecting to the broker...") : _(@"Not connected")];
+      [_spinner stopAnimation: self];
     }
   [self updateTabsForDevice: device];
   [self updateStatus];
@@ -595,9 +619,10 @@ static const NSTimeInterval FLClockSeconds = 20.0;
     }
   if (device == nil || callTopic == nil || ![self isConnected])
     {
-      [self showProblem: device == nil || [self isConnected]
+      [self reportCallFailure: device == nil || [self isConnected]
         ? [NSString stringWithFormat: _(@"%@ has no call app (minicall) online."), device != nil ? [device displayName] : (NSString *)@"-"]
-        : _(@"Not connected to the broker.")];
+        : _(@"Not connected to the broker.")
+                    babyphone: babyphone];
       return;
     }
   _callWindow = [[FLCallWindowController alloc] initWithCallTopic: callTopic
@@ -611,8 +636,21 @@ static const NSTimeInterval FLClockSeconds = 20.0;
   if (![_callWindow startWithProblem: &problem])
     {
       [_callWindow close];
-      [self showProblem: problem];
+      [self reportCallFailure: problem babyphone: babyphone];
     }
+}
+
+- (void)reportCallFailure: (NSString *)problem babyphone: (BOOL)babyphone
+{
+  NSAlert *alert = AUTORELEASE([[NSAlert alloc] init]);
+
+  [alert setMessageText: babyphone ? _(@"The babyphone cannot be started.") : _(@"The call cannot be made.")];
+  if (problem != nil)
+    {
+      [alert setInformativeText: problem];
+    }
+  [alert addButtonWithTitle: _(@"OK")];
+  [alert beginSheetModalForWindow: _window modalDelegate: nil didEndSelector: NULL contextInfo: NULL];
 }
 
 - (void)startBabyphone: (id)sender

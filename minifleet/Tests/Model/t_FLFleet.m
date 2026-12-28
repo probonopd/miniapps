@@ -286,6 +286,15 @@ main(void)
                "one filter: the multi-level wildcard also matches its parent level, a second filter would deliver twice");
   }
 
+  PASS_EQUAL([FLFleet emptyTextWithProblem: nil connected: YES connecting: YES waiting: YES],
+             @"Connecting...", "just connected, it does not claim that there are no devices");
+  PASS_EQUAL([FLFleet emptyTextWithProblem: nil connected: YES connecting: YES waiting: NO],
+             @"No device has reported yet.", "after waiting it says only what is known");
+  PASS_EQUAL([FLFleet emptyTextWithProblem: @"down" connected: NO connecting: YES waiting: NO], @"down",
+             "a connection problem is what is said");
+  PASS_EQUAL([FLFleet emptyTextWithProblem: nil connected: NO connecting: YES waiting: NO],
+             @"Connecting to the broker...", "not yet connected");
+
   [pool release];
   return 0;
 }
