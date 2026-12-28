@@ -161,6 +161,11 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
       [_publisher publish: [FLCommand endCallWithID: _identifier callTopic: _callTopic] problem: NULL];
     }
   ASSIGNCOPY(_problem, problem);
+  if (problem != nil)
+    {
+      /* The window is gone once closed; the log is where a failed call can be looked up later. */
+      NSLog(@"call with %@ ended: %@", _peerName, problem);
+    }
   [self setState: FLCallStateEnded];
 }
 
@@ -197,7 +202,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
 - (void)noConnection
 {
   [self endWithProblem: [NSString stringWithFormat:
-    _(@"%@ answered, but no connection came about: the networks between here and there do not let it through."),
+    _(@"%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other."),
     _peerName]
             tellDevice: YES];
 }

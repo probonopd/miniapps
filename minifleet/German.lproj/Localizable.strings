@@ -280,7 +280,7 @@
 "Call from This Computer" = "Von diesem Computer anrufen";
 "Set Up Calls..." = "Anrufe einrichten...";
 "%@ does not answer: off, without network, or minicall does not run there." = "%@ antwortet nicht: aus, ohne Netz, oder minicall l\u00e4uft dort nicht.";
-"%@ answered, but no connection came about: the networks between here and there do not let it through." = "%@ hat angenommen, aber es kam keine Verbindung zustande: die Netze zwischen hier und dort lassen sie nicht durch.";
+"%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other." = "%@ hat angenommen, aber es kam keine Verbindung zustande. Dieser Computer und das Ger\u00e4t sind wohl in verschiedenen Netzen, die keine direkte Verbindung zulassen.";
 "The babyphone request could not be signed: %@" = "Die Babyphone-Anfrage konnte nicht signiert werden: %@";
 "The call engine made no offer." = "Das Anrufprogramm hat kein Angebot erstellt.";
 "The call ended: %@" = "Der Anruf wurde beendet: %@";
