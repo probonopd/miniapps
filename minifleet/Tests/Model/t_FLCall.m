@@ -191,6 +191,23 @@ main(void)
   r = [[Recorder new] autorelease];
   call = NewCall(r, NO);
   [call start];
+  [call handleEngineEvent: Event(@"OFFER", @"sdp", @"v=0")];
+  [call handleMessage: Msg(Below(call, @"answer"), @"{\"type\":\"answer\",\"sdp\":\"a\"}", NO)];
+  [call handleMessage: Msg(Below(call, @"bye"), @"{}", NO)];
+  PASS([call problem] != nil && [[call problem] rangeOfString: @"no connection"].location != NSNotFound,
+       "a device that gives up before the connection stands leaves a reason");
+
+  r = [[Recorder new] autorelease];
+  call = NewCall(r, NO);
+  [call start];
+  [call handleEngineEvent: Event(@"OFFER", @"sdp", @"v=0")];
+  [call handleMessage: Msg(Below(call, @"answer"), @"{\"type\":\"answer\",\"sdp\":\"a\"}", NO)];
+  [call handleEngineEvent: Event(@"CLOSED", @"param", @"closed")];
+  PASS([call problem] != nil, "so does an engine closing before the connection stands");
+
+  r = [[Recorder new] autorelease];
+  call = NewCall(r, NO);
+  [call start];
   [call handleEngineEvent: Event(@"CLOSED", @"param", @"Operation timed out [110]")];
   PASS([[call problem] rangeOfString: @"network address"].location != NSNotFound,
        "an engine failing before the offer is told in words, not with its error text");

@@ -415,3 +415,4 @@
 "This computer could not reach the internet to find its network address. Check its network connection." = "Dieser Computer konnte das Internet nicht erreichen, um seine Netzwerkadresse zu ermitteln. Bitte die Netzwerkverbindung pr\u00fcfen.";
 "The connection to %@ was lost." = "Die Verbindung zu %@ ist abgerissen.";
 "No connection to %@ came about. Check that this computer and the device are online and can reach each other." = "Es kam keine Verbindung zu %@ zustande. Bitte pr\u00fcfen, ob dieser Computer und das Ger\u00e4t online sind und einander erreichen.";
+"%@ ended the call before it was connected." = "%@ hat den Anruf beendet, bevor er verbunden war.";

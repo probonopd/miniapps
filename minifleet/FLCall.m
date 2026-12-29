@@ -213,12 +213,31 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
             tellDevice: YES];
 }
 
+- (NSString *)noConnectionProblem
+{
+  return [NSString stringWithFormat:
+    _(@"%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other."),
+    _peerName];
+}
+
+/* Why it is a failure when the other side ends the call now, or nil when it is an ordinary end. The device
+   waits for the connection as long as this computer does and started earlier, so it usually gives up first. */
+- (NSString *)problemIfClosedNow
+{
+  if (_wasConnected || _state == FLCallStateIdle || _state == FLCallStateEnded)
+    {
+      return nil;
+    }
+  if (_state == FLCallStateConnecting)
+    {
+      return [self noConnectionProblem];
+    }
+  return [NSString stringWithFormat: _(@"%@ ended the call before it was connected."), _peerName];
+}
+
 - (void)noConnection
 {
-  [self endWithProblem: [NSString stringWithFormat:
-    _(@"%@ answered, but no connection came about. This computer and the device are probably on different networks that do not let them reach each other."),
-    _peerName]
-            tellDevice: YES];
+  [self endWithProblem: [self noConnectionProblem] tellDevice: YES];
 }
 
 - (void)sendOffer: (NSString *)sdp
@@ -293,7 +312,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
     {
       NSString *why = [event objectForKey: @"param"];
 
-      NSString *problem = nil;
+      NSString *problem = [self problemIfClosedNow];
 
       if ([why isKindOfClass: [NSString class]] && ![why isEqualToString: @"closed"])
         {
@@ -398,7 +417,7 @@ static NSString * const FLCallBabyphoneNotAllowed = @"babyphone not allowed";
   if ([topic isEqualToString: [NSString stringWithFormat: @"%@/bye/%@", _callTopic, _identifier]])
     {
       /* Our own hang-up comes back from the broker too; then the call has ended already. */
-      [self endWithProblem: nil tellDevice: NO];
+      [self endWithProblem: [self problemIfClosedNow] tellDevice: NO];
       return YES;
     }
   return NO;
