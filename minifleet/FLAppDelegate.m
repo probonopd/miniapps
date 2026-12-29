@@ -149,6 +149,8 @@
       NSBeep();
       return NSTerminateCancel;
     }
+  /* Windows are not closed on the way out, so nothing else would tell the device. */
+  [_mainWindowController hangUpCall];
   return NSTerminateNow;
 }
 

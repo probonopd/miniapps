@@ -34,6 +34,8 @@
  *   out: {"event":true,"class":"webrtc","type":"CLOSED","param":"..."}
  *   in:  {"command":"webrtc_close"}
  *
+ * A call whose other side is not heard from for SILENCE_MS closes by itself.
+ *
  * Offers and answers carry all candidates (no trickle); STUN server from the
  * config key webrtc_stun.
  */
@@ -49,13 +51,22 @@
 #include <baresip.h>
 
 
-enum { MAX_LINE = 65536 };
+enum {
+	MAX_LINE = 65536,
+	/* Several times the interval of RTCP reports, so that lost packets or
+	 * a short network outage do not end a call. */
+	SILENCE_MS = 30000,
+	WATCH_MS = 1000,
+};
 
 static struct mbuf *linebuf;
 static struct re_fhs *fhs;
 static struct peer_connection *pc;
 static struct rtc_configuration pc_config;
 static bool pc_media;
+static struct stream *pc_streams[2];
+static struct tmr watch_tmr;
+static uint64_t watch_start;
 
 
 static int print_handler(const char *p, size_t size, void *arg)
@@ -100,6 +111,13 @@ static void webrtc_event(const char *type, const char *key, const char *val)
 }
 
 
+static void watch_stop(void)
+{
+	tmr_cancel(&watch_tmr);
+	memset(pc_streams, 0, sizeof(pc_streams));
+}
+
+
 static void webrtc_end(int err)
 {
 	char m[128] = "";
@@ -107,10 +125,47 @@ static void webrtc_end(int err)
 	if (!pc)
 		return;
 
+	watch_stop();
 	pc = mem_deref(pc);
 	pc_media = false;
 	webrtc_event("CLOSED", "param", err ? str_error(err, m, sizeof(m))
 				      : "closed");
+}
+
+
+/*
+ * A caller that crashes or loses its network never hangs up, which would leave
+ * camera and microphone on here for good. RTCP is what tells: media may well
+ * be silent in one direction, as when watching a babyphone.
+ */
+static void watch_handler(void *arg)
+{
+	uint64_t heard = watch_start;
+	(void)arg;
+
+	for (size_t i = 0; i < RE_ARRAY_SIZE(pc_streams); i++) {
+		uint64_t ts = stream_ts_last_rtcp(pc_streams[i]);
+
+		if (ts > heard)
+			heard = ts;
+	}
+
+	if (tmr_jiffies() - heard > SILENCE_MS) {
+		info("ctrl_stdio: nothing from the other side, call ended\n");
+		webrtc_end(ETIMEDOUT);
+		return;
+	}
+
+	tmr_start(&watch_tmr, WATCH_MS, watch_handler, NULL);
+}
+
+
+static int start_ice(void)
+{
+	watch_start = tmr_jiffies();
+	tmr_start(&watch_tmr, WATCH_MS, watch_handler, NULL);
+
+	return peerconnection_start_ice(pc);
 }
 
 
@@ -137,7 +192,7 @@ static void pc_gather_handler(void *arg)
 
 	/* The offerer starts its checks once the answer is in. */
 	if (answer)
-		err = peerconnection_start_ice(pc);
+		err = start_ice();
 
  out:
 	mem_deref(sdp);
@@ -177,6 +232,8 @@ static void pc_estab_handler(struct media_track *media, void *arg)
 	}
 
 	stream_enable(media_get_stream(media), true);
+	pc_streams[mediatrack_kind(media) == MEDIA_KIND_VIDEO] =
+		media_get_stream(media);
 
 	if (!pc_media) {
 		pc_media = true;
@@ -273,7 +330,7 @@ static int webrtc_remote(const struct odict *answer)
 
 	err = set_remote(answer, SDP_ANSWER);
 	if (!err)
-		err = peerconnection_start_ice(pc);
+		err = start_ice();
 	if (err)
 		webrtc_end(err);
 
@@ -498,6 +555,7 @@ static int module_init(void)
 static int module_close(void)
 {
 	bevent_unregister(event_handler);
+	watch_stop();
 	pc = mem_deref(pc);
 	pc_config.ice_server = mem_deref(pc_config.ice_server);
 	fhs = fd_close(fhs);

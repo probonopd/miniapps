@@ -53,6 +53,8 @@
 - (FLDevice *)selectedDevice;
 /** Drops the connection and makes a new one with the settings file as it is now. */
 - (void)reconnect: (id)sender;
+/** Hangs up an open call and gives the message time to leave; for before the connection or the app ends. */
+- (void)hangUpCall;
 
 /* Device menu. */
 - (void)goHome: (id)sender;
