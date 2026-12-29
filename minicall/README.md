@@ -13,7 +13,8 @@ without paid servers and without anything to touch for the person in front of th
 Callers on the contact list are answered after a short ring; nobody else is. The call fills the screen in landscape
 (no black bars: between devices each sends the other's screen shape), phones show the own picture in a corner
 (cut exactly as the far end shows it), and one button hangs up. Over MQTT, the TV app minitv can start and end
-calls (`cmd/call`).
+calls (`cmd/call`). A call whose other side is not heard from for 30 seconds ends by itself, so that a caller
+that crashed or lost its network does not leave camera and microphone on.
 
 Everything is permissively licensed: baresip and libre (BSD-3), Opus (BSD-3), libvpx (BSD-3), OpenSSL 3.5
 (Apache-2.0), WebRTC audio processing (BSD-3) with abseil (Apache-2.0), the HiveMQ MQTT client (Apache-2.0),
@@ -277,6 +278,7 @@ On this machine, without a device (`helper/build.sh host` first, not needed for 
   `PARAMS_A=';medianat=ice;stunserver="stun:stun.l.google.com:19302"'` (and `PARAMS_B`) adds ICE.
 - `tests/webrtc-test.py WORKDIR SECONDS` - serves http://localhost:8099/, a page that calls the helper over WebRTC.
 - `tests/webrtc-p2p.py WORKDIR [SECONDS]` - two helpers, one offering, one answering, as two devices over MQTT.
+- `tests/webrtc-gone.py WORKDIR` - the caller is killed without hanging up; the other side must end the call.
 - `tests/pc-peer.sh WORKDIR SECONDS [sip:address]` - a SIP video phone on this machine for calls with a device.
 - `tests/minibroker.py` - an MQTT broker for the local network (TCP 1883, WebSocket 8083), so that test calls do
   not go through a public broker. The page then: `call.html#host=localhost&port=8083&tls=off&topic=...&test=1`.

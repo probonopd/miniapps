@@ -245,9 +245,22 @@ static const NSTimeInterval FLDeviceWaitSeconds = 6;
   /* Connected only while the window is open. */
   [_clock invalidate];
   _clock = nil;
+  [self hangUpCall];
   [_client setDelegate: nil];
   [_client stop];
   DESTROY(_client);
+}
+
+- (void)hangUpCall
+{
+  if (![_callWindow isActive])
+    {
+      return;
+    }
+  [_callWindow close];
+  /* The connection's own thread sends it; ending right away would take the thread along before it did.
+     A device that misses it still ends the call by itself once it hears nothing more. */
+  [NSThread sleepForTimeInterval: 0.5];
 }
 
 #pragma mark - Connection
