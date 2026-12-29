@@ -1,0 +1,75 @@
+--- a/src/ice/chklist.c
++++ b/src/ice/chklist.c
+@@ -228,6 +228,35 @@
+ }
+ 
+ 
++/* How long better pairs may still answer once every component has a usable one */
++enum { CONCLUDE_MS = 1000 };
++
++/*
++ * RFC 8445 8.1: concluding need not wait for every check. A pair that never
++ * answers takes about 40 s to fail, far longer than a caller waits.
++ */
++static bool usable_long_enough(struct icem *icem)
++{
++	struct le *le;
++
++	for (le = icem->compl.head; le; le = le->next) {
++
++		const struct ice_candpair *cp = best_valid_pair(le->data);
++
++		if (!cp || (icem->lrole == ICE_ROLE_CONTROLLED
++			    && !cp->nominated)) {
++			icem->tusable = 0;
++			return false;
++		}
++	}
++
++	if (!icem->tusable)
++		icem->tusable = tmr_jiffies();
++
++	return tmr_jiffies() - icem->tusable >= CONCLUDE_MS;
++}
++
++
+ /* 8.  Concluding ICE Processing */
+ static void concluding_ice(struct icem_comp *comp)
+ {
+@@ -276,7 +305,9 @@
+ 	bool compl;
+ 	int err = 0;
+ 
+-	compl = iscompleted(icem);
++	compl = iscompleted(icem) ||
++		(icem->state == ICE_CHECKLIST_RUNNING
++		 && usable_long_enough(icem));
+ 	if (!compl)
+ 		return;
+ 
+--- a/src/ice/connchk.c
++++ b/src/ice/connchk.c
+@@ -400,6 +400,13 @@
+ 	struct icem *icem = arg;
+ 
+ 	pace_next(icem);
++
++	/* RFC 8445 6.1.4.2: a new check every Ta, not only after an answer.
++	 * A pair that never answers times out after about 40 s, which held
++	 * back every pair behind it (a private address of another network
++	 * ahead of the IPv6 and public ones) until the call was given up. */
++	if (icem->state == ICE_CHECKLIST_RUNNING)
++		tmr_start(&icem->tmr_pace, 50, pace_timeout, icem);
+ }
+ 
+ 
+--- a/src/ice/ice.h
++++ b/src/ice/ice.h
+@@ -59,6 +59,7 @@
+ 	bool rmode_lite;             /**< Remote mode is Lite                */
+ 	enum ice_role lrole;         /**< Local role                         */
+ 	struct tmr tmr_pace;         /**< Timer for pacing STUN requests     */
++	uint64_t tusable;            /**< Since when all components can send */
+ 	struct tmr tmr_rcand;        /**< Timer for remote candidate wait    */
+ 	int proto;                   /**< Transport protocol                 */
+ 	int layer;                   /**< Protocol layer                     */
